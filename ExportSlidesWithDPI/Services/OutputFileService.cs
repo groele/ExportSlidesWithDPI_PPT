@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace ExportSlidesWithDPIDoing.Services
 {
@@ -128,6 +129,54 @@ namespace ExportSlidesWithDPIDoing.Services
                 // Best-effort cleanup of temp/staging files.
             }
         }
+
+        public static void OpenContainingFolder(string folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath))
+                throw new ArgumentException("文件夹路径不能为空。", "folderPath");
+            Process.Start("explorer.exe", "\"" + Path.GetFullPath(folderPath) + "\"");
+        }
+
+        /// <summary>
+        /// Opens Explorer with the file selected. Passing the file PIDL is more reliable than
+        /// explorer.exe /select, which often opens the folder without highlighting the file.
+        /// </summary>
+        public static void OpenFolderAndSelectFile(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+                throw new ArgumentException("文件路径不能为空。", "filePath");
+
+            string fullPath = Path.GetFullPath(filePath);
+            if (!File.Exists(fullPath))
+                throw new FileNotFoundException("找不到要选中的文件。", fullPath);
+
+            IntPtr pidl = ILCreateFromPath(fullPath);
+            if (pidl == IntPtr.Zero)
+            {
+                Process.Start("explorer.exe", "/select,\"" + fullPath + "\"");
+                return;
+            }
+
+            try
+            {
+                int hr = SHOpenFolderAndSelectItems(pidl, 0, null, 0);
+                if (hr < 0)
+                    Process.Start("explorer.exe", "/select,\"" + fullPath + "\"");
+            }
+            finally
+            {
+                ILFree(pidl);
+            }
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern IntPtr ILCreateFromPath(string pszPath);
+
+        [DllImport("shell32.dll", ExactSpelling = true)]
+        private static extern void ILFree(IntPtr pidl);
+
+        [DllImport("shell32.dll", ExactSpelling = true)]
+        private static extern int SHOpenFolderAndSelectItems(IntPtr pidlFolder, uint cidl, IntPtr[] apidl, uint dwFlags);
 
         public static void ReleaseComObject(object value)
         {

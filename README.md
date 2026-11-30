@@ -2,7 +2,7 @@
 
 # ExportSlidesWithDPI_PPT
 
-**面向论文图件与学术展示的 PowerPoint 真矢量 & 高 DPI 幻灯片导出插件（v8.0.1）**  
+**面向论文图件与学术展示的 PowerPoint 真矢量 & 高 DPI 幻灯片导出插件（v8.1.0）**  
 *PowerPoint VSTO add-in for true-vector cropped PDF/SVG/EMF/EPS, selection-only figure export, 8-bit grayscale & exact-DPI images, and physical dimension preflight.*
 
 ![Type](https://img.shields.io/badge/type-PowerPoint%20Add--in-blue?style=flat-square)
@@ -21,11 +21,11 @@ Part of **ResearchFlow Lab** — a local-first research productivity ecosystem f
 
 **ExportSlidesWithDPI_PPT** is a restrained, native-PowerPoint VSTO add-in engineered specifically for **academic paper figures**, sub-panel layouts, graphical abstracts, and conference slides.
 
-**ExportSlidesWithDPI_PPT（v8.0.1）** 采用克制、原生的 PowerPoint Fluent 功能区，内置零外部依赖的 **PDF / SVG / EMF 真矢量导出引擎**（SVG 采用 `LocalFonts` 纯净本地字体映射，无缝兼容 Adobe Illustrator 与 Word）、无剪贴板污染的 **仅选中图形导出**、面向电镜/黑白线图的 **8-bit 黑白灰度无损压缩**、**导出预览**、**模板化文件命名与覆盖策略**、支持单页与全文批量跳转的 **物理尺寸与字号预检（尺寸检查）**、**逐页导出报告**，以及精确 DPI 文件头写入。点击「导出」时若未设目录，会自动使用文稿旁 `ExportedFigures`（少打扰，无需弹窗选夹）；「保存位置 / 另存为」仍可显式指定路径。
+**ExportSlidesWithDPI_PPT（v8.1.0）** 采用克制、原生的 PowerPoint Fluent 功能区，内置零外部依赖的 **PDF / SVG / EMF 真矢量导出引擎**（SVG 采用 `LocalFonts` 纯净本地字体映射，无缝兼容 Adobe Illustrator 与 Word）、无剪贴板污染的 **仅选中图形导出**、面向电镜/黑白线图的 **8-bit 黑白灰度无损压缩**、**导出预览**、**模板化文件命名与覆盖策略**、支持单页与全文批量跳转的 **物理尺寸与字号预检（尺寸检查）**、**逐页导出报告**，以及精确 DPI 文件头写入。点击「导出」时若未设目录，会自动使用文稿旁 `ExportedFigures`（少打扰，无需弹窗选夹）；「保存位置 / 另存为」仍可显式指定路径。
 
 ---
 
-## 02. Ribbon Layout (v8.0.1 · Fluent)
+## 02. Ribbon Layout (v8.1.0 · Fluent)
 
 | Ribbon Module | Controls & Workflow | 模块定位与说明 |
 |---|---|---|
@@ -38,7 +38,7 @@ Part of **ResearchFlow Lab** — a local-first research productivity ecosystem f
 
 ---
 
-## 03. Key Capabilities (v8.0.1)
+## 03. Key Capabilities (v8.1.0)
 
 | Capability | What it does | 中文说明 |
 |---|---|---|

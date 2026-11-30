@@ -135,7 +135,7 @@
             this.buttonOpenFolder.Label = "打开目录";
             this.buttonOpenFolder.Name = "buttonOpenFolder";
             this.buttonOpenFolder.ShowImage = true;
-            this.buttonOpenFolder.SuperTip = "在资源管理器中打开当前导出文件夹。";
+            this.buttonOpenFolder.SuperTip = "在资源管理器中打开当前导出文件夹，并选中最近导出的文件。";
             // 
             // buttonGroupExportPreview
             // 

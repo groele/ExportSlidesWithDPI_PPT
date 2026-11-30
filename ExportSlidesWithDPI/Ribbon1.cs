@@ -17,7 +17,7 @@ using PowerPoint = Microsoft.Office.Interop.PowerPoint;
 /// <summary>
 /// Export slides or selected figures as vector PDF/SVG/EMF/EPS or high-DPI images.
 /// </summary>
-/// V 8.0.1 — native Fluent layout + low-interruption export UX
+/// V 8.1.0 — native Fluent layout + low-interruption export UX
 namespace ExportSlidesWithDPIDoing
 {
     public partial class Ribbon1
@@ -1658,11 +1658,11 @@ namespace ExportSlidesWithDPIDoing
             {
                 if (string.IsNullOrWhiteSpace(options.OutputFolder))
                 {
-                    buttonOpenFolder.SuperTip = "在资源管理器中打开导出文件夹。\n若尚未设置，将自动创建 ExportedFigures。";
+                    buttonOpenFolder.SuperTip = "在资源管理器中打开导出文件夹，并选中最近导出的文件。\n若尚未设置，将自动创建 ExportedFigures。";
                 }
                 else
                 {
-                    buttonOpenFolder.SuperTip = "在资源管理器中打开当前导出文件夹。\n当前位置：" + options.OutputFolder;
+                    buttonOpenFolder.SuperTip = "在资源管理器中打开当前导出文件夹，并选中最近导出的文件。\n当前位置：" + options.OutputFolder;
                 }
             }
 
@@ -1901,8 +1901,16 @@ namespace ExportSlidesWithDPIDoing
                     return;
                 }
 
-                Process.Start("explorer.exe", options.OutputFolder);
-                SetStatusBar("已打开：" + options.OutputFolder);
+                if (!string.IsNullOrEmpty(lastExportedFile) && File.Exists(lastExportedFile))
+                {
+                    OutputFileService.OpenFolderAndSelectFile(lastExportedFile);
+                    SetStatusBar("已打开并选中：" + lastExportedFile);
+                }
+                else
+                {
+                    OutputFileService.OpenContainingFolder(options.OutputFolder);
+                    SetStatusBar("已打开：" + options.OutputFolder);
+                }
             }
             catch (Exception ex)
             {
@@ -1927,7 +1935,7 @@ namespace ExportSlidesWithDPIDoing
 
             try
             {
-                Process.Start("explorer.exe", "/select,\"" + path + "\"");
+                OutputFileService.OpenFolderAndSelectFile(path);
                 SetStatusBar("已定位：" + path);
             }
             catch (Exception ex)
