@@ -27,22 +27,23 @@
     <RootNamespace>ExportSlidesWithDPIDoing</RootNamespace>
     <AssemblyName>ExportSlidesWithDPI</AssemblyName>
     <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
+    <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
     <DefineConstants>VSTO40;UseOfficeInterop</DefineConstants>
     <ResolveComReferenceSilent>true</ResolveComReferenceSilent>
     <IsWebBootstrapper>False</IsWebBootstrapper>
     <BootstrapperEnabled>true</BootstrapperEnabled>
-    <PublishUrl>D:\VS5-15\</PublishUrl>
+    <PublishUrl />
     <InstallUrl />
     <TargetCulture>zh-chs</TargetCulture>
-    <ApplicationVersion>6.0.1.0</ApplicationVersion>
-    <AutoIncrementApplicationRevision>true</AutoIncrementApplicationRevision>
+    <ApplicationVersion>8.0.1.0</ApplicationVersion>
+    <AutoIncrementApplicationRevision>false</AutoIncrementApplicationRevision>
     <UpdateEnabled>true</UpdateEnabled>
     <UpdateInterval>7</UpdateInterval>
     <UpdateIntervalUnits>days</UpdateIntervalUnits>
-    <ProductName>ExportSlidesWithDPIDoing</ProductName>
-    <PublisherName />
-    <SupportUrl />
-    <FriendlyName>ExportSlidesWithDPIDoing</FriendlyName>
+    <ProductName>ExportSlidesWithDPI</ProductName>
+    <PublisherName>ResearchFlow Lab</PublisherName>
+    <SupportUrl>https://github.com/groele/ExportSlidesWithDPI_PPT</SupportUrl>
+    <FriendlyName>ExportSlidesWithDPI</FriendlyName>
     <OfficeApplicationDescription />
     <LoadBehavior>3</LoadBehavior>
   </PropertyGroup>
@@ -136,6 +137,15 @@
     <Reference Include="Microsoft.CSharp" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="PdfSharp" Version="1.50.5147" />
+    <PackageReference Include="PdfToSvg.NET" Version="1.11.0" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('tools')">
+    <Content Include="tools\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
     <Reference Include="Microsoft.Office.Tools.v4.0.Framework, Version=10.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a, processorArchitecture=MSIL">
       <Private>False</Private>
     </Reference>
@@ -206,8 +216,22 @@
     can be found.
   -->
   <ItemGroup>
-    <Compile Include="InputForm.cs" />
-    <Compile Include="RasterPdfDocument.cs" />
+    <Compile Include="Models\ExportOptions.cs" />
+    <Compile Include="ProgressForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Services\BoundingBoxDetector.cs" />
+    <Compile Include="Services\ExportReportService.cs" />
+    <Compile Include="Services\FileNameTemplateService.cs" />
+    <Compile Include="Services\ImageExportService.cs" />
+    <Compile Include="Services\OutputFileService.cs" />
+    <Compile Include="Services\PageRangeParser.cs" />
+    <Compile Include="Services\SettingsService.cs" />
+    <Compile Include="Services\SlideSelectionScope.cs" />
+    <Compile Include="Services\VectorPdfService.cs" />
+    <Compile Include="Services\VectorTranscodeService.cs" />
+    <Compile Include="UI\FluentIconRenderer.cs" />
+    <Compile Include="UI\OfficeDialogs.cs" />
     <Compile Include="Properties\AssemblyInfo.cs">
       <SubType>Code</SubType>
     </Compile>
@@ -260,7 +284,7 @@
     <ManifestKeyFile>ExportSlidesWithDPIDoing_TemporaryKey.pfx</ManifestKeyFile>
   </PropertyGroup>
   <PropertyGroup>
-    <ManifestCertificateThumbprint>D2972795BB5D7B81B6B13A9F3D9A7C781090D841</ManifestCertificateThumbprint>
+    <ManifestCertificateThumbprint>807FB8BA4853AA58558D3A1EFB332B6AB4EE1D6E</ManifestCertificateThumbprint>
   </PropertyGroup>
   <PropertyGroup>
     <StartupObject />
@@ -268,7 +292,7 @@
   <!-- Include the build rules for a C# project. -->
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <!-- Include additional build rules for an Office application add-in. -->
-  <Import Project="$(VSToolsPath)\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets" Condition="'$(VSToolsPath)' != ''" />
+  <Import Project="$(VSToolsPath)\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets" Condition="'$(VSToolsPath)' != '' and Exists('$(VSToolsPath)\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets')" />
   <!-- This section defines VSTO properties that describe the host-changeable project properties. -->
   <ProjectExtensions>
     <VisualStudio>

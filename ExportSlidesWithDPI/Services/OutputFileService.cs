@@ -1,0 +1,156 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+
+namespace ExportSlidesWithDPIDoing.Services
+{
+    public sealed class ExportCancelledException : InvalidOperationException
+    {
+        public ExportCancelledException()
+            : base("导出已取消。")
+        {
+        }
+    }
+
+    public static class OutputFileService
+    {
+        private const long MinimumFreeSpaceBytes = 100L * 1024 * 1024;
+
+        public static void EnsureOutputFolderIsWritable(string folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath))
+                throw new InvalidOperationException("请先选择保存路径。");
+
+            Directory.CreateDirectory(folderPath);
+            CheckLocalDriveFreeSpace(folderPath);
+
+            string testFile = Path.Combine(
+                folderPath,
+                ".exportslides-write-test-" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                File.WriteAllText(testFile, "test");
+            }
+            finally
+            {
+                SafeDelete(testFile);
+            }
+        }
+
+        public static void CheckLocalDriveFreeSpace(string folderPath)
+        {
+            if (string.IsNullOrWhiteSpace(folderPath))
+                return;
+
+            // Skip DriveInfo for UNC network paths (e.g., \\NAS\share) to avoid ArgumentException.
+            if (folderPath.StartsWith(@"\\", StringComparison.Ordinal))
+                return;
+
+            string root = Path.GetPathRoot(folderPath);
+            if (string.IsNullOrEmpty(root) || root.Length < 2 || root[1] != ':')
+                return;
+
+            var drive = new DriveInfo(root);
+            if (drive.IsReady && drive.AvailableFreeSpace < MinimumFreeSpaceBytes)
+                throw new IOException("保存磁盘可用空间不足 100 MB。");
+        }
+
+        public static string CreateStagingPath(string outputPath)
+        {
+            if (string.IsNullOrWhiteSpace(outputPath))
+                throw new ArgumentException("输出文件路径不能为空。", "outputPath");
+
+            string directory = Path.GetDirectoryName(outputPath);
+            if (string.IsNullOrEmpty(directory))
+                directory = Directory.GetCurrentDirectory();
+            string extension = Path.GetExtension(outputPath);
+            string baseName = Path.GetFileNameWithoutExtension(outputPath);
+            return Path.Combine(directory, baseName + "." + Guid.NewGuid().ToString("N") + ".part" + extension);
+        }
+
+        public static void VerifyOutputFile(string path)
+        {
+            if (!File.Exists(path) || new FileInfo(path).Length == 0)
+                throw new IOException("导出文件未创建或内容为空。");
+        }
+
+        public static void CommitOutput(string stagingPath, string outputPath)
+        {
+            if (File.Exists(outputPath))
+            {
+                try
+                {
+                    File.Replace(stagingPath, outputPath, null, true);
+                    return;
+                }
+                catch (PlatformNotSupportedException) { }
+                catch (IOException)
+                {
+                    // Continue with the guarded move fallback below.
+                }
+
+                // Some network filesystems do not support File.Replace. Move the old file
+                // aside first so a failed commit cannot destroy the last valid export.
+                string backupPath = outputPath + ".backup-" + Guid.NewGuid().ToString("N");
+                File.Move(outputPath, backupPath);
+                try
+                {
+                    File.Move(stagingPath, outputPath);
+                    SafeDelete(backupPath);
+                    return;
+                }
+                catch
+                {
+                    try
+                    {
+                        if (!File.Exists(outputPath) && File.Exists(backupPath))
+                            File.Move(backupPath, outputPath);
+                    }
+                    catch (Exception restoreError)
+                    {
+                        Debug.WriteLine("提交导出文件失败，旧文件备份保留在 " + backupPath + ": " + restoreError);
+                    }
+                    throw;
+                }
+            }
+            File.Move(stagingPath, outputPath);
+        }
+
+        public static void SafeDelete(string path)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                    File.Delete(path);
+            }
+            catch
+            {
+                // Best-effort cleanup of temp/staging files.
+            }
+        }
+
+        public static void ReleaseComObject(object value)
+        {
+            // PowerPoint owns these RCWs. Releasing them detaches shared wrappers and
+            // breaks later calls on ActivePresentation, windows, and slides.
+        }
+
+        public sealed class TempFile : IDisposable
+        {
+            public string Path { get; private set; }
+
+            public TempFile(string extension)
+            {
+                string cleanExt = (extension ?? "tmp").TrimStart('.');
+                Path = System.IO.Path.Combine(
+                    System.IO.Path.GetTempPath(),
+                    "exportslides_" + Guid.NewGuid().ToString("N") + "." + cleanExt);
+            }
+
+            public void Dispose()
+            {
+                SafeDelete(Path);
+            }
+        }
+    }
+}

@@ -1,61 +1,72 @@
-using Microsoft.Office.Interop.PowerPoint;
-using Microsoft.Office.Tools.Ribbon;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
+using System.Text;
 using System.Windows.Forms;
-using System.Diagnostics;
-using PowerPoint = Microsoft.Office.Interop.PowerPoint;
+using ExportSlidesWithDPIDoing.Models;
+using ExportSlidesWithDPIDoing.Services;
+using ExportSlidesWithDPIDoing.UI;
+using Microsoft.Office.Tools.Ribbon;
 using Office = Microsoft.Office.Core;
+using PowerPoint = Microsoft.Office.Interop.PowerPoint;
+
 /// <summary>
-/// Export the specified slide as an image, and support setting the format and DPI
+/// Export slides or selected figures as vector PDF/SVG/EMF/EPS or high-DPI images.
 /// </summary>
-/// V 6.0  2026.07.18
-/// 中文版本
+/// V 8.0.1 — native Fluent layout + low-interruption export UX
 namespace ExportSlidesWithDPIDoing
 {
     public partial class Ribbon1
     {
+        private static readonly string[] SupportedFormats = { "pdf", "svg", "emf", "eps", "tif", "png", "jpg", "bmp" };
+        private static readonly int[] DpiOptions = { 150, 200, 300, 600, 1200 };
+        private const string AutoExportFolderName = "ExportedFigures";
+        public const string ScopePageRangeLabel = "按页码范围";
+        public const string ScopeSelectionLabel = "仅选中图形";
+        public const string CropAutoLabel = "自动裁白边";
+        public const string CropKeepLabel = "保留原白边";
+
         private PowerPoint.Application app;
-        private int currentDPI = 300;
-        // Raster PDF pages are lossless, but their source still needs sufficient sampling density.
-        // Do not let a low image-DPI setting turn a cropped or non-contiguous PDF into a blurry PDF.
-        private const int MinimumRasterPdfDpi = 300;
-        private string exportFormat = "jpg";
-        private string saveFolderPath = string.Empty;
+        private ExportOptions options = new ExportOptions();
         private List<int> selectedPages = new List<int>();
         private bool isExporting = false;
+        private bool isInitializing = false;
         private ProgressForm progressForm;
-        private bool enableCropWhiteSpace = false;
-        private int whiteSpaceMargin = 0; // 四周留白大小（像素）
         private string selectedExportFileName = string.Empty;
-        private readonly Dictionary<string, string> imageFormatMap = new Dictionary<string, string>
-        {
-            { "jpg", "JPG" },
-            { "png", "PNG" },
-            { "bmp", "BMP" },
-            { "tif", "TIF" }
-        };
+        private string exportCompletionMessage;
+        private string lastExportedFile;
+        private ExportReport lastExportReport;
+        private string omittedPageNote;
+        private readonly HashSet<string> claimedOutputPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         #region Ribbon 初始化
+
         private void Ribbon1_Load(object sender, RibbonUIEventArgs e)
         {
             try
             {
                 app = Globals.ThisAddIn.Application;
                 app.PresentationBeforeClose += App_PresentationBeforeClose;
+
+                options = SettingsService.Load() ?? new ExportOptions();
+                if (!IsSupportedFormat(options.Format))
+                    options.Format = "pdf";
+                if (options.Dpi <= 0)
+                    options.Dpi = ExportOptions.DefaultDpi;
+                if (!PageRangeParser.Validate(options.PageRangeText))
+                    options.PageRangeText = "0";
+
                 InitializeControls();
                 BindEvents();
-
-                editBox1.Label = "页码";
-                editBox1.Text = "0";
             }
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    text: $"初始化失败：{ex.Message}",
+                    text: string.Format("初始化失败：{0}", ex.Message),
                     caption: "错误",
                     buttons: MessageBoxButtons.OK,
                     icon: MessageBoxIcon.Error
@@ -79,827 +90,2050 @@ namespace ExportSlidesWithDPIDoing
                     return;
                 }
 
-                // 清理资源
-                if (progressForm != null && !progressForm.IsDisposed)
-                {
-                    try
-                    {
-                        progressForm.Close();
-                        progressForm.Dispose();
-                    }
-                    catch (Exception)
-                    {
-                        // 忽略清理进度窗体时的错误
-                    }
-                }
-
-                // 重置状态
+                CloseProgressForm();
                 isExporting = false;
                 selectedPages.Clear();
-                saveFolderPath = string.Empty;
+                selectedExportFileName = string.Empty;
             }
             catch (Exception ex)
             {
-                // 记录错误但不阻止关闭
-                System.Diagnostics.Debug.WriteLine($"关闭时发生错误：{ex.Message}");
+                Debug.WriteLine("关闭时发生错误：" + ex.Message);
             }
         }
 
-        void InitializeControls()
+        private void DisposeButtonIcons()
         {
+            RibbonButton[] buttons = { button2, button6, button5, buttonInspect, buttonOpenFolder, buttonGroupExportPreview, buttonNamingRules, button4, button3 };
+            foreach (RibbonButton button in buttons)
+            {
+                if (button != null && button.Image != null)
+                {
+                    Image image = button.Image;
+                    button.Image = null;
+                    image.Dispose();
+                }
+            }
+
+            if (splitLocateExport != null && splitLocateExport.Image != null)
+            {
+                Image image = splitLocateExport.Image;
+                splitLocateExport.Image = null;
+                image.Dispose();
+            }
+
+            RibbonMenu[] menus = { menuMarginUnit, menuHelp };
+            foreach (RibbonMenu menu in menus)
+            {
+                if (menu != null && menu.Image != null)
+                {
+                    Image image = menu.Image;
+                    menu.Image = null;
+                    image.Dispose();
+                }
+            }
+        }
+
+        private void InitializeControls()
+        {
+            isInitializing = true;
             try
             {
-                comboBox1.Items.Clear();
-                int[] dpiOptions = { 96, 150, 200, 300, 600 };
-                foreach (int dpi in dpiOptions)
-                {
-                    var item = Factory.CreateRibbonDropDownItem();
-                    item.Label = dpi.ToString();
-                    comboBox1.Items.Add(item);
-                }
-                comboBox1.Text = currentDPI.ToString();
+                // Office supplies the 32×32 and 16×16 sizes. A custom 16×16 bitmap
+                // collapses a large button until each Chinese character sits on its own line.
+                button5.OfficeImageId = "Folder";
+                button2.OfficeImageId = "FileSaveAsPdfOrXps";
+                button6.OfficeImageId = "FileSaveAs";
+                buttonInspect.OfficeImageId = "ObjectSizeAndPropertiesDialog";
+                buttonOpenFolder.OfficeImageId = "FileOpen";
+                splitLocateExport.OfficeImageId = "Magnifier";
+                buttonCopyExportPath.OfficeImageId = "Copy";
+                buttonCopyExportFile.OfficeImageId = "CopyToFolder";
+                buttonViewExportReport.OfficeImageId = "FileProperties";
+                buttonGroupExportPreview.OfficeImageId = "FilePrintPreview";
+                buttonNamingRules.OfficeImageId = "FileProperties";
+                button4.OfficeImageId = "ContentsAndIndex";
+                button3.OfficeImageId = "About";
+                menuMarginUnit.OfficeImageId = "PropertySheet";
+                menuHelp.OfficeImageId = "Help";
 
                 comboBox2.Items.Clear();
-                foreach (var format in imageFormatMap.Keys.Concat(new[] { "pdf" }))
+                foreach (string format in SupportedFormats)
                 {
                     var item = Factory.CreateRibbonDropDownItem();
-                    item.Label = format.ToUpper();
+                    item.Label = format.ToUpperInvariant();
                     comboBox2.Items.Add(item);
                 }
-                comboBox2.Text = exportFormat.ToUpper();
+                comboBox2.Text = options.Format.ToUpperInvariant();
 
-                // 初始化裁剪白边相关控件
-                if (checkBox1 != null)
+                comboBox1.Items.Clear();
+                foreach (int dpi in DpiOptions)
                 {
-                    checkBox1.Label = "裁剪白边";
-                    checkBox1.Checked = enableCropWhiteSpace;
+                    var item = Factory.CreateRibbonDropDownItem();
+                    item.Label = dpi.ToString(CultureInfo.InvariantCulture) + " DPI";
+                    comboBox1.Items.Add(item);
+                }
+                comboBox1.Text = options.Dpi + " DPI";
+
+                const string outputBoxWidth = "WWWWWWWW";
+                comboBox2.SizeString = outputBoxWidth;
+                comboBox1.SizeString = outputBoxWidth;
+                editBox1.Items.Clear();
+                foreach (string preset in new[] { "0", "all" })
+                {
+                    var pageItem = Factory.CreateRibbonDropDownItem();
+                    pageItem.Label = preset;
+                    editBox1.Items.Add(pageItem);
+                }
+                editBox1.SizeString = outputBoxWidth;
+
+                if (checkBoxGrayscale != null)
+                {
+                    checkBoxGrayscale.Checked = options.Grayscale;
+                }
+
+                if (checkBoxTimestamp != null)
+                {
+                    checkBoxTimestamp.Checked = options.AppendTimestamp;
+                }
+
+                editBox1.Text = options.PageRangeText;
+
+                if (comboScope != null)
+                {
+                    comboScope.Items.Clear();
+                    foreach (string scopeLabel in new[] { ScopePageRangeLabel, ScopeSelectionLabel })
+                    {
+                        var scopeItem = Factory.CreateRibbonDropDownItem();
+                        scopeItem.Label = scopeLabel;
+                        comboScope.Items.Add(scopeItem);
+                    }
+                    comboScope.SizeString = outputBoxWidth;
+                    comboScope.Text = FormatScopeMode(options.ExportSelectionOnly);
+                }
+
+                if (checkBoxSplitPdf != null)
+                {
+                    checkBoxSplitPdf.Checked = options.PdfSplitPerSlide;
+                }
+
+                if (comboCrop != null)
+                {
+                    comboCrop.Items.Clear();
+                    foreach (string cropLabel in new[] { CropAutoLabel, CropKeepLabel })
+                    {
+                        var cropItem = Factory.CreateRibbonDropDownItem();
+                        cropItem.Label = cropLabel;
+                        comboCrop.Items.Add(cropItem);
+                    }
+                    comboCrop.SizeString = outputBoxWidth;
+                    comboCrop.Text = FormatCropMode(options.CropWhiteSpace || options.ExportSelectionOnly);
                 }
 
                 if (editBox2 != null)
                 {
-                    editBox2.Label = "留白大小";
-                    editBox2.Text = whiteSpaceMargin.ToString();
-                    editBox2.Enabled = enableCropWhiteSpace;
+                    editBox2.SizeString = outputBoxWidth;
+                    PopulateMarginPresets();
+                    RefreshMarginDisplay(false);
                 }
+
+                SyncMarginUnitMenuChecks();
+
+                if (checkBoxTransparent != null)
+                {
+                    checkBoxTransparent.Checked = options.TransparentBackground;
+                }
+
+                UpdateOutputFolderSuperTip();
+                UpdateFormatDependentControls(true);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    text: $"控件初始化失败：{ex.Message}",
+                    text: string.Format("控件初始化失败：{0}", ex.Message),
                     caption: "错误",
                     buttons: MessageBoxButtons.OK,
                     icon: MessageBoxIcon.Error
                 );
             }
+            finally
+            {
+                isInitializing = false;
+            }
         }
 
-        void BindEvents()
+        private void BindEvents()
         {
-            this.button2.Click += Button2_Click;       // 导出按钮
-            this.comboBox1.TextChanged += ComboBox1_TextChanged; // DPI修改
-            this.comboBox2.TextChanged += ComboBox2_TextChanged; // 格式修改
-            this.editBox1.TextChanged += EditBox_TextChanged;    // 页码输入
-            this.button3.Click += button3_Click;       // 关于开发者
-            this.button4.Click += button4_Click_1;     // 打开网址
-            // 移除重复的事件绑定，因为这些事件已经在Designer文件中绑定了
-            // this.button5.Click += button5_Click_1;     // 另存为按钮
-            // this.button6.Click += button6_Click_1;     // 图片另存为按钮
+            this.button2.Click += Button2_Click;
+            this.button6.Click += button6_Click_1;
+            this.button5.Click += button5_Click_1;
 
-            // 绑定裁剪白边相关事件
-            if (checkBox1 != null)
-            {
-                this.checkBox1.Click += CheckBox1_Click;   // 裁剪白边复选框
-            }
-            if (editBox2 != null)
-            {
-                this.editBox2.TextChanged += EditBox2_TextChanged;   // 留白大小输入框
-            }
+            this.comboBox2.TextChanged += ComboBox2_TextChanged;
+            this.comboBox1.TextChanged += ComboBox1_TextChanged;
+            if (this.checkBoxGrayscale != null)
+                this.checkBoxGrayscale.Click += CheckBoxGrayscale_Click;
+            if (this.checkBoxTimestamp != null)
+                this.checkBoxTimestamp.Click += CheckBoxTimestamp_Click;
+
+            this.editBox1.TextChanged += EditBox_TextChanged;
+            if (this.comboScope != null)
+                this.comboScope.TextChanged += ComboScope_TextChanged;
+            if (this.checkBoxSplitPdf != null)
+                this.checkBoxSplitPdf.Click += CheckBoxSplitPdf_Click;
+
+            if (this.comboCrop != null)
+                this.comboCrop.TextChanged += ComboCrop_TextChanged;
+            if (this.editBox2 != null)
+                this.editBox2.TextChanged += EditBox2_TextChanged;
+            if (this.checkMarginUnitPx != null)
+                this.checkMarginUnitPx.Click += (s, args) => SetMarginUnitFromMenu(MarginUnit.Pixel);
+            if (this.checkMarginUnitMm != null)
+                this.checkMarginUnitMm.Click += (s, args) => SetMarginUnitFromMenu(MarginUnit.Millimetre);
+            if (this.checkMarginUnitIn != null)
+                this.checkMarginUnitIn.Click += (s, args) => SetMarginUnitFromMenu(MarginUnit.Inch);
+            if (this.checkMarginUnitPt != null)
+                this.checkMarginUnitPt.Click += (s, args) => SetMarginUnitFromMenu(MarginUnit.Point);
+            if (this.checkBoxTransparent != null)
+                this.checkBoxTransparent.Click += CheckBoxTransparent_Click;
+
+            if (this.buttonInspect != null)
+                this.buttonInspect.Click += ButtonInspect_Click;
+            if (this.buttonOpenFolder != null)
+                this.buttonOpenFolder.Click += ButtonOpenFolder_Click;
+            this.splitLocateExport.Click += ButtonLocateExport_Click;
+            this.buttonCopyExportPath.Click += ButtonCopyExportPath_Click;
+            this.buttonCopyExportFile.Click += ButtonCopyExportFile_Click;
+            this.buttonViewExportReport.Click += ButtonViewExportReport_Click;
+            this.buttonGroupExportPreview.Click += ButtonExportPreview_Click;
+            this.buttonNamingRules.Click += ButtonNamingRules_Click;
+            this.button4.Click += button4_Click_1;
+            this.button3.Click += button3_Click;
         }
+
         #endregion
-          
+
         #region 事件处理
 
         private DialogResult ShowMessageBox(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon)
         {
+            // Prefer Fluent notice for single-button alerts; fall back to MessageBox for multi-button prompts.
+            if (buttons == MessageBoxButtons.OK)
+            {
+                try
+                {
+                    OfficeDialogs.ShowNotice(caption ?? "提示", text ?? string.Empty, icon);
+                    return DialogResult.OK;
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("Fluent notice failed, falling back to MessageBox: " + ex.Message);
+                }
+            }
+
             try
             {
-                DialogResult result = DialogResult.None;
-                using (var form = new Form())
-                {
-                    form.TopMost = true;  // 设置窗体始终显示在最顶层
-                    form.StartPosition = FormStartPosition.CenterScreen;
-                    form.FormBorderStyle = FormBorderStyle.None;
-                    form.ShowInTaskbar = false;
-                    form.Size = new System.Drawing.Size(0, 0);
-                    form.Load += (s, e) =>
-                    {
-                        // 确保窗体在最顶层
-                        form.Activate();
-                        form.BringToFront();
-                        
-                        result = MessageBox.Show(
-                            text: text,
-                            caption: caption,
-                            buttons: buttons,
-                            icon: icon,
-                            defaultButton: MessageBoxDefaultButton.Button1
-                        );
-                        form.Close();
-                    };
-                    form.ShowDialog();
-                }
-                return result;
-            }
-            catch (Exception)
-            {
-                // 如果自定义显示失败，回退到普通显示
                 return MessageBox.Show(
                     text: text,
                     caption: caption,
                     buttons: buttons,
                     icon: icon,
-                    defaultButton: MessageBoxDefaultButton.Button1
-                );
+                    defaultButton: MessageBoxDefaultButton.Button1);
+            }
+            catch (Exception)
+            {
+                return DialogResult.None;
             }
         }
 
         private void ComboBox1_TextChanged(object sender, RibbonControlEventArgs e)
         {
-            if (int.TryParse(comboBox1.Text, out int newDpi) && newDpi > 0)
+            if (isInitializing)
+                return;
+
+            int newDpi;
+            if (TryParseDpi(comboBox1.Text, out newDpi))
             {
-                currentDPI = newDpi;
+                int previousReferenceDpi = options.MarginReferenceDpi;
+                options.Dpi = newDpi;
+                options.RetargetMarginPixels(previousReferenceDpi);
+                string formatted = options.Dpi + " DPI";
+                if (!string.Equals(comboBox1.Text, formatted, StringComparison.Ordinal))
+                {
+                    isInitializing = true;
+                    try
+                    {
+                        comboBox1.Text = formatted;
+                    }
+                    finally
+                    {
+                        isInitializing = false;
+                    }
+                }
+                SettingsService.Save(options);
+                RefreshMarginDisplay(true);
             }
             else
             {
-                ShowMessageBox(
-                    text: "无效的DPI值，请输入正整数",
-                    caption: "输入错误",
-                    buttons: MessageBoxButtons.OK,
-                    icon: MessageBoxIcon.Warning
-                );
-                comboBox1.Text = currentDPI.ToString();
+                // Soft revert — avoid interrupting typing with a modal dialog.
+                isInitializing = true;
+                try
+                {
+                    comboBox1.Text = options.Dpi + " DPI";
+                }
+                finally
+                {
+                    isInitializing = false;
+                }
+                SetStatusBar("位图精度无效，已恢复为 " + options.Dpi + " DPI");
             }
         }
 
         private void ComboBox2_TextChanged(object sender, RibbonControlEventArgs e)
         {
+            if (isInitializing)
+                return;
+
             try
             {
-                var format = comboBox2.Text.Trim().ToLowerInvariant();
-                if (imageFormatMap.ContainsKey(format) || format == "pdf")
+                string format = (comboBox2.Text ?? string.Empty).Trim().ToLowerInvariant();
+                if (IsSupportedFormat(format))
                 {
-                    exportFormat = format;
-                    comboBox1.Enabled = true; // PDF 裁剪模式也需要 DPI
+                    int previousReferenceDpi = options.MarginReferenceDpi;
+                    options.Format = format;
+                    options.RetargetMarginPixels(previousReferenceDpi);
+                    UpdateFormatDependentControls(!isExporting);
+                    RefreshMarginDisplay(true);
+                    SettingsService.Save(options);
                 }
                 else
                 {
-                    ShowMessageBox(
-                    text: "仅支持 PDF、PNG、JPG、BMP、TIF 格式",
-                        caption: "格式错误",
-                        buttons: MessageBoxButtons.OK,
-                        icon: MessageBoxIcon.Warning
-                    );
-                    comboBox2.Text = exportFormat.ToUpper();
+                    isInitializing = true;
+                    try
+                    {
+                        comboBox2.Text = options.Format.ToUpperInvariant();
+                    }
+                    finally
+                    {
+                        isInitializing = false;
+                    }
+                    SetStatusBar("仅支持 PDF / SVG / EMF / EPS / TIF / PNG / JPG / BMP");
                 }
             }
             catch (Exception ex)
             {
-                ShowMessageBox(
-                    text: $"格式设置失败：{ex.Message}",
-                    caption: "错误",
-                    buttons: MessageBoxButtons.OK,
-                    icon: MessageBoxIcon.Error
-                );
+                SetStatusBar("格式设置失败：" + ex.Message);
             }
+        }
+
+        private void CheckBoxGrayscale_Click(object sender, RibbonControlEventArgs e)
+        {
+            if (isInitializing || checkBoxGrayscale == null)
+                return;
+
+            options.Grayscale = checkBoxGrayscale.Checked;
+            UpdateFormatDependentControls(!isExporting);
+            SettingsService.Save(options);
+        }
+
+        private void CheckBoxTimestamp_Click(object sender, RibbonControlEventArgs e)
+        {
+            if (isInitializing || checkBoxTimestamp == null)
+                return;
+
+            options.AppendTimestamp = checkBoxTimestamp.Checked;
+            SettingsService.Save(options);
         }
 
         private void EditBox_TextChanged(object sender, RibbonControlEventArgs e)
         {
-            var input = editBox1.Text.Trim().ToLower();
+            if (isInitializing)
+                return;
 
+            string fallback = PageRangeParser.Validate(options.PageRangeText) ? options.PageRangeText : "0";
+            string input = (editBox1.Text ?? string.Empty).Trim().ToLowerInvariant();
             if (string.IsNullOrEmpty(input))
             {
-                editBox1.Text = "all";
+                editBox1.Text = "0";
+                options.PageRangeText = "0";
+                SettingsService.Save(options);
                 return;
             }
 
-            if (input != "all" && input != "0" && !ValidatePageInput(input))
+            if (!PageRangeParser.Validate(input))
             {
-                ShowMessageBox(
-                    text: "请输入有效的页码范围格式，例如：all，0 或 1-3,5",
-                    caption: "格式错误",
-                    buttons: MessageBoxButtons.OK,
-                    icon: MessageBoxIcon.Warning
-                );
-                editBox1.Text = "all";
+                editBox1.Text = fallback;
+                options.PageRangeText = fallback;
+                SetStatusBar("页码格式无效，示例：0 / all / 1-3,5");
+                return;
             }
+
+            options.PageRangeText = input;
+            SettingsService.Save(options);
         }
 
-        private bool ValidatePageInput(string input)
+        public static string FormatScopeMode(bool selectionOnly)
         {
-            return Regex.IsMatch(input, @"^(\d+(-\d+)?)(,\s*\d+(-\d+)?)*$");
+            return selectionOnly ? ScopeSelectionLabel : ScopePageRangeLabel;
         }
 
-        private List<int> ParsePageRange(string input, int maxPages)
+        public static bool TryParseScopeMode(string text, out bool selectionOnly)
         {
-            var pages = new HashSet<int>();
-
-            if (string.IsNullOrWhiteSpace(input))
-                return new List<int>();
-
-            input = input.Trim().ToLower();
-
-            if (input == "all")
+            string trimmed = (text ?? string.Empty).Trim();
+            if (trimmed == ScopeSelectionLabel || trimmed == "选中图形" || string.Equals(trimmed, "selection", StringComparison.OrdinalIgnoreCase))
             {
-                for (int i = 1; i <= maxPages; i++)
-                    pages.Add(i);
-                return pages.OrderBy(p => p).ToList();
+                selectionOnly = true;
+                return true;
+            }
+            if (trimmed == ScopePageRangeLabel || trimmed == "页码范围" || trimmed == "全部页面" || string.Equals(trimmed, "pages", StringComparison.OrdinalIgnoreCase))
+            {
+                selectionOnly = false;
+                return true;
             }
 
-            if (input == "0")
+            selectionOnly = false;
+            return false;
+        }
+
+        public static string FormatCropMode(bool cropWhiteSpace)
+        {
+            return cropWhiteSpace ? CropAutoLabel : CropKeepLabel;
+        }
+
+        public static bool TryParseCropMode(string text, out bool cropWhiteSpace)
+        {
+            string trimmed = (text ?? string.Empty).Trim();
+            if (trimmed == CropAutoLabel || trimmed == "自动裁剪白边" || trimmed == "裁白边" || string.Equals(trimmed, "crop", StringComparison.OrdinalIgnoreCase))
             {
-                try
-                {
-                    int currentSlideIndex = app.ActiveWindow.View.Slide.SlideIndex;
-                    if (currentSlideIndex >= 1 && currentSlideIndex <= maxPages)
-                        return new List<int> { currentSlideIndex };
-                    else
-                        return new List<int>();
-                }
-                catch
-                {
-                    return new List<int>();
-                }
+                cropWhiteSpace = true;
+                return true;
+            }
+            if (trimmed == CropKeepLabel || trimmed == "保留原画布" || trimmed == "不裁剪" || string.Equals(trimmed, "keep", StringComparison.OrdinalIgnoreCase))
+            {
+                cropWhiteSpace = false;
+                return true;
             }
 
-            if (!ValidatePageInput(input))
-                return new List<int>();
+            cropWhiteSpace = true;
+            return false;
+        }
 
-            foreach (var part in input.Split(','))
+        private void ComboScope_TextChanged(object sender, RibbonControlEventArgs e)
+        {
+            if (isInitializing || comboScope == null)
+                return;
+
+            bool selectionOnly;
+            if (TryParseScopeMode(comboScope.Text, out selectionOnly))
             {
-                var range = part.Trim();
-                if (string.IsNullOrEmpty(range))
-                    continue;
-
-                if (range.Contains("-"))
+                options.ExportSelectionOnly = selectionOnly;
+                string canonical = FormatScopeMode(selectionOnly);
+                if (!string.Equals(comboScope.Text, canonical, StringComparison.Ordinal))
                 {
-                    var bounds = range.Split('-');
-                    if (bounds.Length != 2)
-                        continue;
-
-                    if (int.TryParse(bounds[0], out int start) && int.TryParse(bounds[1], out int end))
+                    isInitializing = true;
+                    try
                     {
-                        start = Math.Max(1, start);
-                        end = Math.Min(maxPages, end);
-                        if (start > end)
-                            (start, end) = (end, start);
-
-                        for (int i = start; i <= end; i++)
-                            pages.Add(i);
+                        comboScope.Text = canonical;
+                    }
+                    finally
+                    {
+                        isInitializing = false;
                     }
                 }
-                else
+                UpdateFormatDependentControls(!isExporting);
+                SettingsService.Save(options);
+            }
+            else
+            {
+                isInitializing = true;
+                try
                 {
-                    if (int.TryParse(range, out int page) && page >= 1 && page <= maxPages)
-                        pages.Add(page);
+                    comboScope.Text = FormatScopeMode(options.ExportSelectionOnly);
                 }
+                finally
+                {
+                    isInitializing = false;
+                }
+                SetStatusBar("导出对象仅支持「按页码范围」或「仅选中图形」");
+            }
+        }
+
+        private void ComboCrop_TextChanged(object sender, RibbonControlEventArgs e)
+        {
+            if (isInitializing || comboCrop == null)
+                return;
+
+            bool cropWhiteSpace;
+            if (TryParseCropMode(comboCrop.Text, out cropWhiteSpace))
+            {
+                options.CropWhiteSpace = cropWhiteSpace;
+                string canonical = FormatCropMode(cropWhiteSpace);
+                if (!string.Equals(comboCrop.Text, canonical, StringComparison.Ordinal))
+                {
+                    isInitializing = true;
+                    try
+                    {
+                        comboCrop.Text = canonical;
+                    }
+                    finally
+                    {
+                        isInitializing = false;
+                    }
+                }
+                UpdateFormatDependentControls(!isExporting);
+                SettingsService.Save(options);
+            }
+            else
+            {
+                isInitializing = true;
+                try
+                {
+                    comboCrop.Text = FormatCropMode(options.CropWhiteSpace);
+                }
+                finally
+                {
+                    isInitializing = false;
+                }
+                SetStatusBar("白边裁剪仅支持「自动裁白边」或「保留原白边」");
+            }
+        }
+
+        private void SetMarginUnitFromMenu(MarginUnit unit)
+        {
+            if (isInitializing)
+                return;
+
+            options.MarginUnit = unit;
+            SyncMarginUnitMenuChecks();
+            PopulateMarginPresets();
+            RefreshMarginDisplay(true);
+            SettingsService.Save(options);
+        }
+
+        private void SyncMarginUnitMenuChecks()
+        {
+            bool wasInitializing = isInitializing;
+            isInitializing = true;
+            try
+            {
+                if (checkMarginUnitPx != null)
+                    checkMarginUnitPx.Checked = options.MarginUnit == MarginUnit.Pixel;
+                if (checkMarginUnitMm != null)
+                    checkMarginUnitMm.Checked = options.MarginUnit == MarginUnit.Millimetre;
+                if (checkMarginUnitIn != null)
+                    checkMarginUnitIn.Checked = options.MarginUnit == MarginUnit.Inch;
+                if (checkMarginUnitPt != null)
+                    checkMarginUnitPt.Checked = options.MarginUnit == MarginUnit.Point;
+            }
+            finally
+            {
+                isInitializing = wasInitializing;
+            }
+        }
+
+        private static readonly string[] MarginUnitLabels = { "像素", "毫米", "英寸", "磅" };
+
+        public static string MarginUnitLabel(MarginUnit unit)
+        {
+            switch (unit)
+            {
+                case MarginUnit.Millimetre: return "毫米";
+                case MarginUnit.Inch: return "英寸";
+                case MarginUnit.Point: return "磅";
+                default: return "像素";
+            }
+        }
+
+        public static bool TryMarginUnitFromLabel(string label, out MarginUnit unit)
+        {
+            string text = (label ?? string.Empty).Trim();
+            if (text == "毫米" || text.Equals("mm", StringComparison.OrdinalIgnoreCase))
+            {
+                unit = MarginUnit.Millimetre;
+                return true;
+            }
+            if (text == "英寸" || text.Equals("in", StringComparison.OrdinalIgnoreCase))
+            {
+                unit = MarginUnit.Inch;
+                return true;
+            }
+            if (text == "磅" || text.Equals("pt", StringComparison.OrdinalIgnoreCase))
+            {
+                unit = MarginUnit.Point;
+                return true;
+            }
+            if (text == "像素" || text.Equals("px", StringComparison.OrdinalIgnoreCase))
+            {
+                unit = MarginUnit.Pixel;
+                return true;
             }
 
-            return pages.OrderBy(p => p).ToList();
+            unit = MarginUnit.Pixel;
+            return false;
+        }
+
+        private void EditBox2_TextChanged(object sender, RibbonControlEventArgs e)
+        {
+            if (isInitializing || editBox2 == null)
+                return;
+
+            int margin;
+            if (TryParseMarginValue(editBox2.Text, options.MarginReferenceDpi, options.MarginUnit, out margin))
+            {
+                options.MarginPixels = margin;
+                RefreshMarginDisplay(true);
+                SettingsService.Save(options);
+            }
+            else
+            {
+                SetStatusBar("四周留白无效，请输入数字，或带单位如 12 px、1 mm、0.04 in、3 pt");
+                RefreshMarginDisplay(false);
+            }
+        }
+
+        private void CheckBoxSplitPdf_Click(object sender, RibbonControlEventArgs e)
+        {
+            if (isInitializing || checkBoxSplitPdf == null)
+                return;
+
+            options.PdfSplitPerSlide = checkBoxSplitPdf.Checked;
+            SettingsService.Save(options);
+        }
+
+        private void CheckBoxTransparent_Click(object sender, RibbonControlEventArgs e)
+        {
+            if (isInitializing || checkBoxTransparent == null)
+                return;
+
+            options.TransparentBackground = checkBoxTransparent.Checked;
+            SettingsService.Save(options);
+        }
+
+        /// <summary>
+        /// Explicitly synchronizes current Ribbon text/checkbox states before running an export,
+        /// guarding against uncommitted RibbonEditBox text when the user clicks Export directly.
+        /// </summary>
+        private void SyncAndValidateControlsBeforeExport()
+        {
+            string formatText = (comboBox2.Text ?? string.Empty).Trim().ToLowerInvariant();
+            if (!IsSupportedFormat(formatText))
+                throw new InvalidOperationException("不支持的导出格式，请选择 PDF、SVG、EMF、EPS、TIF、PNG、JPG 或 BMP。");
+            options.Format = formatText;
+
+            int parsedDpi;
+            if (TryParseDpi(comboBox1.Text, out parsedDpi))
+            {
+                options.Dpi = parsedDpi;
+                string formattedDpi = options.Dpi + " DPI";
+                if (!string.Equals(comboBox1.Text, formattedDpi, StringComparison.Ordinal))
+                {
+                    isInitializing = true;
+                    try
+                    {
+                        comboBox1.Text = formattedDpi;
+                    }
+                    finally
+                    {
+                        isInitializing = false;
+                    }
+                }
+            }
+            else if (options.IsImageFormat)
+            {
+                throw new InvalidOperationException("无效的位图精度数值，请输入正整数（如 300 或 600 DPI）。");
+            }
+            else if (options.Dpi <= 0)
+            {
+                options.Dpi = ExportOptions.DefaultDpi;
+            }
+
+            if (checkBoxGrayscale != null)
+                options.Grayscale = checkBoxGrayscale.Checked;
+
+            if (checkBoxTimestamp != null)
+                options.AppendTimestamp = checkBoxTimestamp.Checked;
+
+            if (comboScope != null)
+            {
+                bool parsedScope;
+                if (TryParseScopeMode(comboScope.Text, out parsedScope))
+                    options.ExportSelectionOnly = parsedScope;
+            }
+
+            if (!options.ExportSelectionOnly)
+                ReadPageRangeFromControls();
+
+            if (comboCrop != null && !options.ExportSelectionOnly)
+            {
+                bool parsedCrop;
+                if (TryParseCropMode(comboCrop.Text, out parsedCrop))
+                    options.CropWhiteSpace = parsedCrop;
+            }
+
+            if (editBox2 != null && (options.CropWhiteSpace || options.ExportSelectionOnly))
+            {
+                int margin;
+                if (!TryParseMarginValue(editBox2.Text, options.MarginReferenceDpi, options.MarginUnit, out margin))
+                    throw new InvalidOperationException("四周留白数值无效，请输入数字，单位由「留白单位」决定。");
+                options.MarginPixels = margin;
+                RefreshMarginDisplay(false);
+            }
+
+            if (checkBoxSplitPdf != null)
+                options.PdfSplitPerSlide = checkBoxSplitPdf.Checked;
+            if (checkBoxTransparent != null)
+                options.TransparentBackground = checkBoxTransparent.Checked;
+
+            SettingsService.Save(options);
         }
 
         private void Button2_Click(object sender, RibbonControlEventArgs e)
         {
             if (isExporting)
             {
-                ShowMessageBox("正在导出中，请等待当前任务完成", "导出中", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                // Progress window already visible — do not stack another modal.
+                SetStatusBar("正在导出中，请稍候…");
                 return;
             }
 
+            PowerPoint.Presentation pres = null;
+            PowerPoint.Slides slides = null;
+            bool exportSucceeded = false;
+            exportCompletionMessage = null;
+            omittedPageNote = null;
+            lastExportedFile = null;
+            lastExportReport = null;
+            claimedOutputPaths.Clear();
             try
             {
-                EnsureOutputFolderIsWritable();
-                var pres = app.ActivePresentation ?? throw new InvalidOperationException("无法访问当前演示文稿");
-                selectedPages = ParsePageRange(editBox1.Text, pres.Slides.Count);
-                if (selectedPages.Count == 0)
-                    throw new InvalidOperationException("没有有效的幻灯片被选择");
-                if (!string.IsNullOrEmpty(selectedExportFileName) && selectedPages.Count != 1 && exportFormat != "pdf")
-                    throw new InvalidOperationException("“另存为”一次只能导出一张图片；请改用“文件夹”导出多张图片。");
+                SyncAndValidateControlsBeforeExport();
 
-                isExporting = true;
-                SetExportControlsEnabled(false);
-                if (exportFormat == "pdf")
+                pres = GetActivePresentationOrNull();
+                if (pres == null)
+                    throw new InvalidOperationException("当前没有打开的演示文稿。");
+
+                // Auto-pick ExportedFigures next to the deck (or Documents) — no folder dialog on Export.
+                EnsureOutputFolderReady(pres, allowPickerFallback: true);
+
+                ExportOptions runOptions = options.Clone();
+                runOptions.ExplicitFileName = selectedExportFileName;
+                if (!string.IsNullOrEmpty(runOptions.ExplicitFileName))
+                    runOptions.OverwritePolicy = FileOverwritePolicy.Overwrite;
+                if (runOptions.Grayscale)
                 {
-                    ExportPdf(pres, selectedPages);
-                    return;
+                    runOptions.TransparentBackground = false;
                 }
 
-                progressForm = new ProgressForm { TotalSlides = selectedPages.Count };
-                progressForm.Show();
-                var failedSlides = new List<int>();
-                foreach (int slideNumber in selectedPages)
+                if (runOptions.ExportSelectionOnly)
                 {
-                    try
+                    isExporting = true;
+                    SetExportControlsEnabled(false);
+
+                    using (var selScope = SlideSelectionScope.CreateFromActiveSelection(app, pres))
                     {
-                        ExportImageSlide(pres, slideNumber);
-                        progressForm.UpdateProgress();
-                        System.Windows.Forms.Application.DoEvents();
+                        selectedPages = new List<int> { selScope.SlideIndex };
+                        runOptions.CropWhiteSpace = true;
+                        runOptions.PdfSplitPerSlide = true;
+
+                        ExecuteExportByFormat(pres, selectedPages, runOptions);
                     }
-                    catch (Exception ex)
+                }
+                else
+                {
+                    slides = pres.Slides;
+                    int totalSlideCount = slides.Count;
+
+                    List<string> omittedTokens;
+                    selectedPages = PageRangeParser.Parse(
+                        options.PageRangeText,
+                        totalSlideCount,
+                        GetCurrentActiveSlideIndex,
+                        out omittedTokens);
+                    if (omittedTokens != null && omittedTokens.Count > 0)
+                        omittedPageNote = "已忽略超出范围的页码：" + string.Join("、", omittedTokens.ToArray());
+
+                    if (selectedPages.Count == 0)
+                        throw new InvalidOperationException("没有有效的幻灯片可导出，请检查页码范围。");
+
+                    bool isMergedMultiPagePdf = IsPdfFormat() && !options.PdfSplitPerSlide;
+                    if (!string.IsNullOrEmpty(selectedExportFileName) && selectedPages.Count > 1 && !isMergedMultiPagePdf)
                     {
-                        failedSlides.Add(slideNumber);
-                        Debug.WriteLine($"幻灯片 {slideNumber} 导出失败：{ex}");
+                        throw new InvalidOperationException(
+                            "“另存为”一次只能保存为单个文件（单页，或合并的多页 PDF）；多页拆分导出请直接点击“导出”。");
                     }
+
+                    isExporting = true;
+                    SetExportControlsEnabled(false);
+
+                    ExecuteExportByFormat(pres, selectedPages, runOptions);
                 }
 
-                if (failedSlides.Count > 0)
-                {
-                    ShowMessageBox(
-                        $"成功导出 {selectedPages.Count - failedSlides.Count}/{selectedPages.Count} 张图片。\n失败页码：{string.Join(", ", failedSlides)}",
-                        "部分导出失败",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
-                }
+                exportSucceeded = true;
             }
             catch (Exception ex)
             {
-                ShowMessageBox($"导出失败：{ex.Message}", "导出错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                CloseProgressForm();
+                if (IsSoftExportException(ex))
+                {
+                    SetStatusBar(ex.Message);
+                }
+                else
+                {
+                    ShowMessageBox(
+                        string.Format("导出失败：{0}", ex.Message),
+                        "导出错误",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
             }
             finally
             {
+                if (exportSucceeded)
+                {
+                    NotifyExportSucceeded(CountCommittedPages(), options.OutputFolder);
+                }
+
+                OutputFileService.ReleaseComObject(slides);
+                OutputFileService.ReleaseComObject(pres);
+                selectedExportFileName = string.Empty;
                 isExporting = false;
                 SetExportControlsEnabled(true);
-                if (progressForm != null && !progressForm.IsDisposed)
-                    progressForm.Close();
-                progressForm = null;
+                CloseProgressForm();
             }
+        }
+
+        /// <summary>
+        /// Soft validation / cancel paths — surface on StatusBar instead of a modal.
+        /// </summary>
+        private static bool IsSoftExportException(Exception ex)
+        {
+            if (ex == null)
+                return false;
+
+            string msg = ex.Message ?? string.Empty;
+            return msg.IndexOf("没有打开的演示文稿", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("未选择导出文件夹", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("没有有效的幻灯片", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("页码范围格式无效", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("不支持的导出格式", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("一次只能保存为单个文件", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("四周留白数值无效", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("无效的位图精度", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("像素上限", StringComparison.Ordinal) >= 0
+                || msg.IndexOf("导出已取消", StringComparison.Ordinal) >= 0;
+        }
+
+        private void ExecuteExportByFormat(PowerPoint.Presentation pres, IList<int> pages, ExportOptions runOptions)
+        {
+            if (runOptions.Format == "pdf")
+            {
+                ExportPdfSlides(pres, pages, runOptions);
+            }
+            else if (runOptions.Format == "svg")
+            {
+                ExportSvgSlides(pres, pages, runOptions);
+            }
+            else if (runOptions.Format == "emf")
+            {
+                ExportEmfSlides(pres, pages, runOptions);
+            }
+            else if (runOptions.Format == "eps")
+            {
+                ExportEpsSlides(pres, pages, runOptions);
+            }
+            else if (runOptions.IsImageFormat)
+            {
+                ExportImageSlides(pres, pages, runOptions);
+            }
+            else
+            {
+                throw new NotSupportedException("不支持的导出格式：" + runOptions.Format);
+            }
+        }
+
+        private PowerPoint.Presentation GetActivePresentationOrNull()
+        {
+            if (app == null)
+                return null;
+
+            PowerPoint.Presentations presentations = null;
+            try
+            {
+                presentations = app.Presentations;
+                if (presentations == null || presentations.Count == 0)
+                    return null;
+
+                return app.ActivePresentation;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                OutputFileService.ReleaseComObject(presentations);
+            }
+        }
+
+        private string GetDefaultInitialFolder(PowerPoint.Presentation pres)
+        {
+            try
+            {
+                if (pres != null)
+                {
+                    string presPath = pres.Path;
+                    if (!string.IsNullOrWhiteSpace(presPath) && Directory.Exists(presPath))
+                        return presPath;
+                }
+            }
+            catch
+            {
+            }
+
+            return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        }
+
+        private int GetCurrentActiveSlideIndex()
+        {
+            PowerPoint.DocumentWindow window = null;
+            PowerPoint.View view = null;
+            PowerPoint.Slide slide = null;
+            try
+            {
+                window = app.ActiveWindow;
+                view = window.View;
+                slide = view.Slide;
+                return slide.SlideIndex;
+            }
+            finally
+            {
+                OutputFileService.ReleaseComObject(slide);
+                OutputFileService.ReleaseComObject(view);
+                OutputFileService.ReleaseComObject(window);
+            }
+        }
+
+        private static string BuildAutoFileName(
+            ExportOptions runOptions,
+            string presName,
+            int? slideNumber,
+            int exportIndex,
+            string extensionWithDot,
+            string timestamp)
+        {
+            return FileNameTemplateService.BuildFileName(
+                runOptions,
+                presName,
+                slideNumber,
+                exportIndex,
+                extensionWithDot,
+                timestamp);
+        }
+
+        private void ExportPdfSlides(PowerPoint.Presentation pres, IList<int> pages, ExportOptions runOptions)
+        {
+            string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            string presName = pres.Name;
+
+            progressForm = new ProgressForm { TotalSlides = pages.Count };
+            progressForm.Show();
+
+            var indexBySlide = new Dictionary<int, int>();
+            for (int i = 0; i < pages.Count; i++)
+            {
+                if (!indexBySlide.ContainsKey(pages[i]))
+                    indexBySlide[pages[i]] = i + 1;
+            }
+
+            Func<int, string> getSinglePageOutputPath = slideNumber =>
+            {
+                int exportIdx = indexBySlide.ContainsKey(slideNumber) ? indexBySlide[slideNumber] : 1;
+                string fileName = (pages.Count == 1 && !string.IsNullOrEmpty(runOptions.ExplicitFileName))
+                    ? EnsureExtension(runOptions.ExplicitFileName, ".pdf")
+                    : BuildAutoFileName(runOptions, presName, slideNumber, exportIdx, ".pdf", timestamp);
+                return Path.Combine(runOptions.OutputFolder, fileName);
+            };
+
+            string mergedFileName = !string.IsNullOrEmpty(runOptions.ExplicitFileName)
+                ? EnsureExtension(runOptions.ExplicitFileName, ".pdf")
+                : BuildAutoFileName(runOptions, presName, null, 1, ".pdf", timestamp);
+            string mergedOutputPath = Path.Combine(runOptions.OutputFolder, mergedFileName);
+
+            PdfExportResult result = VectorPdfService.ExportSlidesAsPdf(
+                pres,
+                pages,
+                runOptions,
+                getSinglePageOutputPath,
+                mergedOutputPath,
+                OnSlideProgress,
+                ResetExportProgress,
+                claimedOutputPaths);
+
+            if (result != null && !string.IsNullOrEmpty(result.LastOutputPath))
+                lastExportedFile = result.LastOutputPath;
+
+            var report = new ExportReport
+            {
+                OutputFolder = runOptions.OutputFolder,
+                Format = "pdf"
+            };
+            foreach (int slideNumber in pages)
+            {
+                string outPath = result != null && result.PageOutputPaths.ContainsKey(slideNumber)
+                    ? result.PageOutputPaths[slideNumber]
+                    : string.Empty;
+                bool cropSkipped = result != null && result.CropSkippedSlides.Contains(slideNumber);
+
+                if (result != null && result.FailedSlides.Contains(slideNumber))
+                {
+                    report.Records.Add(new ExportPageRecord
+                    {
+                        SlideNumber = slideNumber,
+                        OutputPath = outPath,
+                        Format = "pdf",
+                        Status = ExportPageStatus.Failed,
+                        ModeDescription = "导出失败",
+                        Detail = result.FailureMessages.ContainsKey(slideNumber)
+                            ? result.FailureMessages[slideNumber]
+                            : (result.FirstFailureMessage ?? string.Empty)
+                    });
+                }
+                else if (result != null && result.SkippedSlides.Contains(slideNumber))
+                {
+                    report.Records.Add(new ExportPageRecord
+                    {
+                        SlideNumber = slideNumber,
+                        OutputPath = string.Empty,
+                        Format = "pdf",
+                        Status = ExportPageStatus.Skipped,
+                        ModeDescription = "已跳过",
+                        Detail = "同名文件已存在（按覆盖策略跳过）"
+                    });
+                }
+                else
+                {
+                    report.Records.Add(new ExportPageRecord
+                    {
+                        SlideNumber = slideNumber,
+                        OutputPath = outPath,
+                        Format = "pdf",
+                        Status = cropSkipped ? ExportPageStatus.SuccessVectorUncropped : ExportPageStatus.SuccessVector,
+                        ModeDescription = cropSkipped ? "真矢量 PDF（未裁切）" : "真矢量 PDF",
+                        Detail = cropSkipped
+                            ? "裁切失败，已保留 PowerPoint 原生矢量，没有改成位图。"
+                            : (runOptions.PdfSplitPerSlide ? "独立单页矢量" : "合并多页矢量")
+                    });
+                }
+            }
+            lastExportReport = report;
+
+            if (result != null && !string.IsNullOrEmpty(result.UnmergedNote))
+                exportCompletionMessage = result.UnmergedNote;
+
+            if (result != null && result.CropSkippedSlides.Count > 0)
+            {
+                exportCompletionMessage = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "导出完成（页 {0} 未能裁切，已保留原生矢量 PDF）",
+                    string.Join(",", result.CropSkippedSlides));
+            }
+
+            if (result != null && result.FailedSlides.Count > 0)
+            {
+                ReportPartialFailures(pages.Count, result.FailedSlides, result.FirstFailureMessage);
+            }
+
+            NoteSkipSummary();
+        }
+
+        private void ExportSvgSlides(PowerPoint.Presentation pres, IList<int> pages, ExportOptions runOptions)
+        {
+            string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            string presName = pres.Name;
+
+            progressForm = new ProgressForm { TotalSlides = pages.Count };
+            progressForm.Show();
+
+            var failedSlides = new List<int>();
+            string firstError = null;
+            var report = new ExportReport { OutputFolder = runOptions.OutputFolder, Format = "svg" };
+            lastExportReport = report;
+
+            for (int i = 0; i < pages.Count; i++)
+            {
+                int slideNumber = pages[i];
+                string fullPath = string.Empty;
+                try
+                {
+                    string fileName = (pages.Count == 1 && !string.IsNullOrEmpty(runOptions.ExplicitFileName))
+                        ? EnsureExtension(runOptions.ExplicitFileName, ".svg")
+                        : BuildAutoFileName(runOptions, presName, slideNumber, i + 1, ".svg", timestamp);
+                    string desiredPath = Path.Combine(runOptions.OutputFolder, fileName);
+
+                    bool shouldSkip;
+                    fullPath = FileNameTemplateService.ResolveTargetPath(desiredPath, runOptions.OverwritePolicy, claimedOutputPaths, out shouldSkip);
+                    if (shouldSkip)
+                    {
+                        report.Records.Add(new ExportPageRecord
+                        {
+                            SlideNumber = slideNumber,
+                            OutputPath = string.Empty,
+                            Format = "svg",
+                            Status = ExportPageStatus.Skipped,
+                            ModeDescription = "已跳过",
+                            Detail = "同名文件已存在（按覆盖策略跳过）"
+                        });
+                        continue;
+                    }
+
+                    using (var tempVectorPdf = new OutputFileService.TempFile("pdf"))
+                    {
+                        NormalizedRect bounds;
+                        bool needsExternalCrop;
+                        VectorPdfService.ExportSingleSlideStrictVectorPdf(
+                            pres,
+                            slideNumber,
+                            runOptions,
+                            tempVectorPdf.Path,
+                            out bounds,
+                            out needsExternalCrop);
+
+                        VectorTranscodeService.ConvertPdfToSvgBuiltIn(
+                            tempVectorPdf.Path,
+                            fullPath,
+                            bounds,
+                            runOptions.MarginPoints,
+                            needsExternalCrop);
+                    }
+                    lastExportedFile = fullPath;
+                    report.Records.Add(new ExportPageRecord
+                    {
+                        SlideNumber = slideNumber,
+                        OutputPath = fullPath,
+                        Format = "svg",
+                        Status = ExportPageStatus.SuccessVector,
+                        ModeDescription = "真矢量 SVG"
+                    });
+                }
+                catch (ExportCancelledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    failedSlides.Add(slideNumber);
+                    if (firstError == null) firstError = ex.Message;
+                    report.Records.Add(new ExportPageRecord
+                    {
+                        SlideNumber = slideNumber,
+                        OutputPath = string.Empty,
+                        Format = "svg",
+                        Status = ExportPageStatus.Failed,
+                        ModeDescription = "导出失败",
+                        Detail = ex.Message
+                    });
+                    fullPath = string.Empty;
+                    Debug.WriteLine(string.Format("幻灯片 {0} SVG 导出失败：{1}", slideNumber, ex));
+                }
+                finally
+                {
+                    OnSlideProgress();
+                }
+            }
+
+            lastExportReport = report;
+            ReportPartialFailures(pages.Count, failedSlides, firstError);
+            NoteSkipSummary();
+        }
+
+        private void ExportEmfSlides(PowerPoint.Presentation pres, IList<int> pages, ExportOptions runOptions)
+        {
+            string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            string presName = pres.Name;
+
+            progressForm = new ProgressForm { TotalSlides = pages.Count };
+            progressForm.Show();
+
+            var failedSlides = new List<int>();
+            string firstError = null;
+            var report = new ExportReport { OutputFolder = runOptions.OutputFolder, Format = "emf" };
+            lastExportReport = report;
+
+            for (int i = 0; i < pages.Count; i++)
+            {
+                int slideNumber = pages[i];
+                string fullPath = string.Empty;
+                try
+                {
+                    string fileName = (pages.Count == 1 && !string.IsNullOrEmpty(runOptions.ExplicitFileName))
+                        ? EnsureExtension(runOptions.ExplicitFileName, ".emf")
+                        : BuildAutoFileName(runOptions, presName, slideNumber, i + 1, ".emf", timestamp);
+                    string desiredPath = Path.Combine(runOptions.OutputFolder, fileName);
+
+                    bool shouldSkip;
+                    fullPath = FileNameTemplateService.ResolveTargetPath(desiredPath, runOptions.OverwritePolicy, claimedOutputPaths, out shouldSkip);
+                    if (shouldSkip)
+                    {
+                        report.Records.Add(new ExportPageRecord
+                        {
+                            SlideNumber = slideNumber,
+                        OutputPath = string.Empty,
+                        Format = "emf",
+                        Status = ExportPageStatus.Skipped,
+                            ModeDescription = "已跳过",
+                            Detail = "同名文件已存在（按覆盖策略跳过）"
+                        });
+                        continue;
+                    }
+
+                    VectorTranscodeService.ExportSlideAsEmf(pres, slideNumber, runOptions, fullPath);
+                    lastExportedFile = fullPath;
+                    report.Records.Add(new ExportPageRecord
+                    {
+                        SlideNumber = slideNumber,
+                        OutputPath = fullPath,
+                        Format = "emf",
+                        Status = ExportPageStatus.SuccessVector,
+                        ModeDescription = "真矢量 EMF"
+                    });
+                }
+                catch (ExportCancelledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    failedSlides.Add(slideNumber);
+                    if (firstError == null) firstError = ex.Message;
+                    report.Records.Add(new ExportPageRecord
+                    {
+                        SlideNumber = slideNumber,
+                        OutputPath = string.Empty,
+                        Format = "emf",
+                        Status = ExportPageStatus.Failed,
+                        ModeDescription = "导出失败",
+                        Detail = ex.Message
+                    });
+                    Debug.WriteLine(string.Format("幻灯片 {0} EMF 导出失败：{1}", slideNumber, ex));
+                }
+                finally
+                {
+                    OnSlideProgress();
+                }
+            }
+
+            lastExportReport = report;
+            ReportPartialFailures(pages.Count, failedSlides, firstError);
+            NoteSkipSummary();
+        }
+
+        private void ExportEpsSlides(PowerPoint.Presentation pres, IList<int> pages, ExportOptions runOptions)
+        {
+            // Fail fast before rendering PDFs if no EPS PostScript transcoder is available.
+            if (string.IsNullOrEmpty(VectorTranscodeService.DiscoverEpsTranscoderPath(runOptions.CustomTranscoderPath)))
+            {
+                using (var dummy = new OutputFileService.TempFile("pdf"))
+                {
+                    File.WriteAllBytes(dummy.Path, new byte[] { 0x25 });
+                    VectorTranscodeService.TranscodePdfToEps(dummy.Path, dummy.Path + ".eps", false, false, runOptions.CustomTranscoderPath);
+                }
+            }
+
+            string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            string presName = pres.Name;
+
+            progressForm = new ProgressForm { TotalSlides = pages.Count };
+            progressForm.Show();
+
+            var failedSlides = new List<int>();
+            string firstError = null;
+            var report = new ExportReport { OutputFolder = runOptions.OutputFolder, Format = "eps" };
+            lastExportReport = report;
+
+            for (int i = 0; i < pages.Count; i++)
+            {
+                int slideNumber = pages[i];
+                string fullPath = string.Empty;
+                try
+                {
+                    string fileName = (pages.Count == 1 && !string.IsNullOrEmpty(runOptions.ExplicitFileName))
+                        ? EnsureExtension(runOptions.ExplicitFileName, ".eps")
+                        : BuildAutoFileName(runOptions, presName, slideNumber, i + 1, ".eps", timestamp);
+                    string desiredPath = Path.Combine(runOptions.OutputFolder, fileName);
+
+                    bool shouldSkip;
+                    fullPath = FileNameTemplateService.ResolveTargetPath(desiredPath, runOptions.OverwritePolicy, claimedOutputPaths, out shouldSkip);
+                    if (shouldSkip)
+                    {
+                        report.Records.Add(new ExportPageRecord
+                        {
+                            SlideNumber = slideNumber,
+                        OutputPath = string.Empty,
+                        Format = "eps",
+                        Status = ExportPageStatus.Skipped,
+                            ModeDescription = "已跳过",
+                            Detail = "同名文件已存在（按覆盖策略跳过）"
+                        });
+                        continue;
+                    }
+
+                    NormalizedRect bounds = NormalizedRect.Empty;
+                    bool needsExternalCrop = false;
+                    float pageWidthPt = 0f;
+                    float pageHeightPt = 0f;
+                    PowerPoint.PageSetup pageSetup = null;
+                    try
+                    {
+                        pageSetup = pres.PageSetup;
+                        pageWidthPt = pageSetup.SlideWidth;
+                        pageHeightPt = pageSetup.SlideHeight;
+                    }
+                    finally
+                    {
+                        OutputFileService.ReleaseComObject(pageSetup);
+                    }
+
+                    using (var tempVectorPdf = new OutputFileService.TempFile("pdf"))
+                    {
+                        VectorPdfService.ExportSingleSlideStrictVectorPdf(
+                            pres,
+                            slideNumber,
+                            runOptions,
+                            tempVectorPdf.Path,
+                            out bounds,
+                            out needsExternalCrop);
+
+                        VectorTranscodeService.TranscodePdfToEps(
+                            tempVectorPdf.Path,
+                            fullPath,
+                            runOptions.OutlineFonts,
+                            needsExternalCrop,
+                            runOptions.CustomTranscoderPath,
+                            bounds,
+                            runOptions.MarginPoints,
+                            pageWidthPt,
+                            pageHeightPt);
+                    }
+
+                    string epsTool = VectorTranscodeService.DiscoverEpsTranscoderPath(runOptions.CustomTranscoderPath);
+                    bool popplerCrop = !string.IsNullOrEmpty(epsTool) &&
+                        Path.GetFileName(epsTool).IndexOf("pdftocairo", StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool epsUncropped = needsExternalCrop && !popplerCrop;
+                    lastExportedFile = fullPath;
+                    report.Records.Add(new ExportPageRecord
+                    {
+                        SlideNumber = slideNumber,
+                        OutputPath = fullPath,
+                        Format = "eps",
+                        Status = epsUncropped ? ExportPageStatus.SuccessVectorUncropped : ExportPageStatus.SuccessVector,
+                        ModeDescription = epsUncropped ? "真矢量 EPS（未裁切）" : "真矢量 EPS",
+                        Detail = epsUncropped ? "PDF 裁切框未能改写，当前转码器未按探测边界裁切。" : string.Empty
+                    });
+                }
+                catch (ExportCancelledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    failedSlides.Add(slideNumber);
+                    if (firstError == null) firstError = ex.Message;
+                    report.Records.Add(new ExportPageRecord
+                    {
+                        SlideNumber = slideNumber,
+                        OutputPath = string.Empty,
+                        Format = "eps",
+                        Status = ExportPageStatus.Failed,
+                        ModeDescription = "导出失败",
+                        Detail = ex.Message
+                    });
+                    Debug.WriteLine(string.Format("幻灯片 {0} EPS 导出失败：{1}", slideNumber, ex));
+                }
+                finally
+                {
+                    OnSlideProgress();
+                }
+            }
+
+            lastExportReport = report;
+            ReportPartialFailures(pages.Count, failedSlides, firstError);
+            NoteSkipSummary();
+        }
+
+        private void ExportImageSlides(PowerPoint.Presentation pres, IList<int> pages, ExportOptions runOptions)
+        {
+            string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            string presName = pres.Name;
+            string dotExt = "." + runOptions.Format;
+
+            progressForm = new ProgressForm { TotalSlides = pages.Count };
+            progressForm.Show();
+
+            var failedSlides = new List<int>();
+            string firstError = null;
+            var report = new ExportReport { OutputFolder = runOptions.OutputFolder, Format = runOptions.Format };
+            lastExportReport = report;
+
+            for (int i = 0; i < pages.Count; i++)
+            {
+                int slideNumber = pages[i];
+                string fullPath = string.Empty;
+                try
+                {
+                    string fileName = (pages.Count == 1 && !string.IsNullOrEmpty(runOptions.ExplicitFileName))
+                        ? EnsureExtension(runOptions.ExplicitFileName, dotExt)
+                        : BuildAutoFileName(runOptions, presName, slideNumber, i + 1, dotExt, timestamp);
+
+                    string desiredPath = Path.Combine(runOptions.OutputFolder, fileName);
+                    bool shouldSkip;
+                    fullPath = FileNameTemplateService.ResolveTargetPath(desiredPath, runOptions.OverwritePolicy, claimedOutputPaths, out shouldSkip);
+                    if (shouldSkip)
+                    {
+                        report.Records.Add(new ExportPageRecord
+                        {
+                            SlideNumber = slideNumber,
+                        OutputPath = string.Empty,
+                        Format = runOptions.Format,
+                        Status = ExportPageStatus.Skipped,
+                            ModeDescription = "已跳过",
+                            Detail = "同名文件已存在（按覆盖策略跳过）"
+                        });
+                        continue;
+                    }
+
+                    ImageExportService.ExportSlideAsImage(pres, slideNumber, runOptions, fullPath);
+                    lastExportedFile = fullPath;
+                    report.Records.Add(new ExportPageRecord
+                    {
+                        SlideNumber = slideNumber,
+                        OutputPath = fullPath,
+                        Format = runOptions.Format,
+                        Status = ExportPageStatus.SuccessBitmap,
+                        ModeDescription = string.Format(CultureInfo.InvariantCulture, "位图 {0} ({1} DPI)", runOptions.Format.ToUpperInvariant(), runOptions.Dpi),
+                        Detail = runOptions.Grayscale ? "8-bit 灰度" : (runOptions.TransparentBackground && runOptions.Format == "png" ? "透明背景" : string.Empty)
+                    });
+                }
+                catch (ExportCancelledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    failedSlides.Add(slideNumber);
+                    if (firstError == null) firstError = ex.Message;
+                    report.Records.Add(new ExportPageRecord
+                    {
+                        SlideNumber = slideNumber,
+                        OutputPath = string.Empty,
+                        Format = runOptions.Format,
+                        Status = ExportPageStatus.Failed,
+                        ModeDescription = "导出失败",
+                        Detail = ex.Message
+                    });
+                    Debug.WriteLine(string.Format("幻灯片 {0} 导出失败：{1}", slideNumber, ex));
+                }
+                finally
+                {
+                    OnSlideProgress();
+                }
+            }
+
+            lastExportReport = report;
+            ReportPartialFailures(pages.Count, failedSlides, firstError);
+            NoteSkipSummary();
+        }
+
+        private void ReportPartialFailures(int totalCount, List<int> failedSlides, string firstError)
+        {
+            if (failedSlides == null || failedSlides.Count == 0)
+                return;
+
+            int skipped = CountPages(ExportPageStatus.Skipped);
+            int committed = Math.Max(0, totalCount - failedSlides.Count - skipped);
+            string detail = string.IsNullOrEmpty(firstError) ? string.Empty : ("；原因：" + firstError);
+            string failureMessage = string.Format(
+                CultureInfo.InvariantCulture,
+                "部分导出：写入 {0}/{1}，失败页 {2}{3}",
+                committed,
+                totalCount,
+                string.Join(", ", failedSlides),
+                detail);
+            if (skipped > 0)
+                failureMessage += string.Format(CultureInfo.InvariantCulture, "，跳过 {0} 页", skipped);
+            exportCompletionMessage = string.IsNullOrEmpty(exportCompletionMessage)
+                ? failureMessage
+                : failureMessage + "；" + exportCompletionMessage;
+        }
+
+        private void OnSlideProgress()
+        {
+            if (progressForm != null && !progressForm.IsDisposed && progressForm.CancelRequested)
+                throw new ExportCancelledException();
+
+            if (progressForm != null && !progressForm.IsDisposed)
+            {
+                progressForm.UpdateProgress();
+                progressForm.Refresh();
+            }
+        }
+
+        private void ResetExportProgress()
+        {
+            if (progressForm != null && !progressForm.IsDisposed)
+                progressForm.ResetProgress();
+        }
+
+        private void CloseProgressForm()
+        {
+            if (progressForm != null && !progressForm.IsDisposed)
+            {
+                try
+                {
+                    progressForm.ForceClose();
+                    progressForm.Dispose();
+                }
+                catch { }
+            }
+            progressForm = null;
+        }
+
+        private void ReadPageRangeFromControls()
+        {
+            string rangeText = (editBox1.Text ?? string.Empty).Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(rangeText))
+                rangeText = "0";
+            if (!PageRangeParser.Validate(rangeText))
+                throw new InvalidOperationException("页码范围格式无效，请输入如 0、all 或 1-3,5。");
+            options.PageRangeText = rangeText;
+        }
+
+        private int CountCommittedPages()
+        {
+            return CountPages(ExportPageStatus.SuccessVector)
+                + CountPages(ExportPageStatus.SuccessVectorUncropped)
+                + CountPages(ExportPageStatus.SuccessBitmap);
+        }
+
+        private int CountPages(ExportPageStatus status)
+        {
+            if (lastExportReport == null || lastExportReport.Records == null)
+                return 0;
+            int count = 0;
+            for (int i = 0; i < lastExportReport.Records.Count; i++)
+            {
+                if (lastExportReport.Records[i].Status == status)
+                    count++;
+            }
+            return count;
+        }
+
+        private void NoteSkipSummary()
+        {
+            if (!string.IsNullOrEmpty(exportCompletionMessage))
+                return;
+            int skipped = CountPages(ExportPageStatus.Skipped);
+            if (skipped <= 0)
+                return;
+            int committed = CountCommittedPages();
+            exportCompletionMessage = committed == 0
+                ? "没有写入新文件（同名文件已按策略跳过）。"
+                : string.Format(CultureInfo.InvariantCulture, "已导出 {0} 页，跳过 {1} 页", committed, skipped);
+        }
+
+        private void UpdateOutputFolderSuperTip()
+        {
+            if (button5 != null)
+            {
+                button5.SuperTip = string.IsNullOrWhiteSpace(options.OutputFolder)
+                    ? "选择「导出」和「另存为」共用的文件夹。\n未设置时，两者都使用文稿旁 ExportedFigures。"
+                    : ("「导出」和「另存为」共用此文件夹。\n当前位置：" + options.OutputFolder);
+            }
+
+            if (button2 != null)
+            {
+                button2.SuperTip = string.IsNullOrWhiteSpace(options.OutputFolder)
+                    ? "按当前设置导出。未设置目录时自动写入文稿旁 ExportedFigures，不弹窗打断。"
+                    : ("按当前设置导出到：\n" + options.OutputFolder);
+            }
+
+            if (buttonOpenFolder != null)
+            {
+                if (string.IsNullOrWhiteSpace(options.OutputFolder))
+                {
+                    buttonOpenFolder.SuperTip = "在资源管理器中打开导出文件夹。\n若尚未设置，将自动创建 ExportedFigures。";
+                }
+                else
+                {
+                    buttonOpenFolder.SuperTip = "在资源管理器中打开当前导出文件夹。\n当前位置：" + options.OutputFolder;
+                }
+            }
+
+            if (button6 != null)
+            {
+                button6.SuperTip = string.IsNullOrWhiteSpace(options.OutputFolder)
+                    ? "在与「导出」相同的目录中命名并导出。\n未选择文件夹时，使用文稿旁 ExportedFigures。"
+                    : ("在与「导出」相同的目录中命名并导出。\n当前位置：" + options.OutputFolder);
+            }
+        }
+
+        private void UpdateFormatDependentControls(bool globalEnabled)
+        {
+            if (comboBox1 != null)
+                comboBox1.Enabled = globalEnabled && options.IsImageFormat;
+
+            if (checkBoxGrayscale != null)
+                checkBoxGrayscale.Enabled = globalEnabled && options.IsImageFormat;
+
+            if (editBox1 != null)
+                editBox1.Enabled = globalEnabled && !options.ExportSelectionOnly;
+
+            if (checkBoxSplitPdf != null)
+                checkBoxSplitPdf.Enabled = globalEnabled && IsPdfFormat() && !options.ExportSelectionOnly;
+
+            if (comboCrop != null)
+            {
+                comboCrop.Enabled = globalEnabled && !options.ExportSelectionOnly;
+                string expectedCropText = FormatCropMode(options.ExportSelectionOnly ? true : options.CropWhiteSpace);
+                if (!string.Equals(comboCrop.Text, expectedCropText, StringComparison.Ordinal))
+                {
+                    bool wasInit = isInitializing;
+                    isInitializing = true;
+                    try
+                    {
+                        comboCrop.Text = expectedCropText;
+                    }
+                    finally
+                    {
+                        isInitializing = wasInit;
+                    }
+                }
+            }
+
+            bool marginEnabled = globalEnabled && (options.CropWhiteSpace || options.ExportSelectionOnly) && !string.Equals(options.Format, "emf", StringComparison.OrdinalIgnoreCase);
+            if (editBox2 != null)
+                editBox2.Enabled = marginEnabled;
+            if (menuMarginUnit != null)
+                menuMarginUnit.Enabled = marginEnabled;
+
+            if (checkBoxTransparent != null)
+                checkBoxTransparent.Enabled = globalEnabled && string.Equals(options.Format, "png", StringComparison.OrdinalIgnoreCase) && !options.Grayscale;
         }
 
         private void SetExportControlsEnabled(bool enabled)
         {
             button2.Enabled = enabled;
-            button5.Enabled = enabled;
             button6.Enabled = enabled;
-            comboBox1.Enabled = enabled;
+            button5.Enabled = enabled;
             comboBox2.Enabled = enabled;
-            editBox1.Enabled = enabled;
-            checkBox1.Enabled = enabled;
-            editBox2.Enabled = enabled && enableCropWhiteSpace;
-            button3.Enabled = enabled;
+            if (menuHelp != null)
+                menuHelp.Enabled = enabled;
+
+            if (comboScope != null)
+                comboScope.Enabled = enabled;
+            if (checkBoxTimestamp != null)
+                checkBoxTimestamp.Enabled = enabled;
+            if (buttonInspect != null)
+                buttonInspect.Enabled = enabled;
+            if (buttonOpenFolder != null)
+                buttonOpenFolder.Enabled = enabled;
+            if (buttonGroupExportPreview != null)
+                buttonGroupExportPreview.Enabled = enabled;
+            bool hasLastFile = !string.IsNullOrEmpty(lastExportedFile);
+            bool hasReport = lastExportReport != null;
+            if (splitLocateExport != null)
+                splitLocateExport.Enabled = enabled && (hasLastFile || hasReport);
+            if (buttonCopyExportPath != null)
+                buttonCopyExportPath.Enabled = enabled && hasLastFile;
+            if (buttonCopyExportFile != null)
+                buttonCopyExportFile.Enabled = enabled && hasLastFile;
+            if (buttonViewExportReport != null)
+                buttonViewExportReport.Enabled = enabled && hasReport;
+
             button4.Enabled = enabled;
+            button3.Enabled = enabled;
+
+            UpdateFormatDependentControls(enabled);
         }
 
-        private void EnsureOutputFolderIsWritable()
+        private void ButtonInspect_Click(object sender, RibbonControlEventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(saveFolderPath))
-                throw new InvalidOperationException("请先选择保存路径。");
-            Directory.CreateDirectory(saveFolderPath);
-            string root = Path.GetPathRoot(saveFolderPath);
-            if (!string.IsNullOrEmpty(root) && new DriveInfo(root).AvailableFreeSpace < 100L * 1024 * 1024)
-                throw new IOException("保存磁盘可用空间不足 100 MB。");
-            string testFile = Path.Combine(saveFolderPath, ".exportslides-write-test-" + Guid.NewGuid().ToString("N") + ".tmp");
+            if (isExporting)
+            {
+                SetStatusBar("正在导出中，请稍候再检查尺寸…");
+                return;
+            }
+
+            PowerPoint.Presentation pres = null;
             try
             {
-                File.WriteAllText(testFile, "test");
-            }
-            finally
-            {
-                if (File.Exists(testFile)) File.Delete(testFile);
-            }
-        }
-
-        private void ExportImageSlide(PowerPoint.Presentation pres, int slideNumber)
-        {
-            var slide = pres.Slides[slideNumber];
-            string extension = exportFormat;
-            string fileName = ConsumeSelectedFileName() ??
-                $"{Path.GetFileNameWithoutExtension(pres.Name)}_Slide{slideNumber}_{DateTime.Now:yyyyMMddHHmmssfff}.{extension}";
-            string fullPath = Path.Combine(saveFolderPath, fileName);
-            int outputWidth = (int)(pres.PageSetup.SlideWidth * currentDPI / 72.0);
-            int outputHeight = (int)(pres.PageSetup.SlideHeight * currentDPI / 72.0);
-            string stagingPath = CreateStagingPath(fullPath);
-
-            try
-            {
-                using (var tempFile = new TempFile(extension))
+                pres = GetActivePresentationOrNull();
+                if (pres == null)
                 {
-                    // PowerPoint COM must remain on the Office UI thread. Do not wrap this in Task.Run.
-                    slide.Export(tempFile.Path, imageFormatMap[extension], outputWidth, outputHeight);
-                    if (!enableCropWhiteSpace)
-                    {
-                        File.Copy(tempFile.Path, stagingPath, false);
-                    }
-                    else
-                    {
-                        using (var image = System.Drawing.Image.FromFile(tempFile.Path))
-                        using (var croppedImage = CropWhiteSpace(image, whiteSpaceMargin))
-                        {
-                            var encoder = GetEncoder(extension);
-                            var encoderParams = GetEncoderParameters(extension);
-                            try
-                            {
-                                if (encoder != null && encoderParams != null)
-                                    croppedImage.Save(stagingPath, encoder, encoderParams);
-                                else
-                                    croppedImage.Save(stagingPath, GetImageFormat(extension));
-                            }
-                            finally
-                            {
-                                encoderParams?.Dispose();
-                            }
-                        }
-                    }
-                }
-
-                VerifyOutputFile(stagingPath);
-                CommitOutput(stagingPath, fullPath);
-            }
-            finally
-            {
-                if (File.Exists(stagingPath)) File.Delete(stagingPath);
-            }
-        }
-
-        private void ExportPdf(PowerPoint.Presentation pres, IList<int> pages)
-        {
-            string fileName = ConsumeSelectedFileName() ??
-                $"{Path.GetFileNameWithoutExtension(pres.Name)}_{DateTime.Now:yyyyMMddHHmmssfff}.pdf";
-            fileName = Path.ChangeExtension(fileName, ".pdf");
-            string fullPath = Path.Combine(saveFolderPath, fileName);
-            string stagingPath = CreateStagingPath(fullPath);
-
-            try
-            {
-                var contiguousRanges = ToContiguousRanges(pages).ToList();
-                if (!enableCropWhiteSpace && contiguousRanges.Count == 1)
-                {
-                    ExportVectorPdf(pres, contiguousRanges[0], stagingPath);
-                }
-                else
-                {
-                    // PowerPoint only accepts one continuous PrintRange for a single PDF export.
-                    // Keep the user's non-contiguous page selection by using the raster-PDF path.
-                    progressForm = new ProgressForm { TotalSlides = pages.Count };
-                    progressForm.Show();
-                    // Cropped pages are rasterized. 300 DPI is the quality floor; higher user
-                    // selections (for example 600 DPI) are retained exactly.
-                    int pdfDpi = Math.Max(currentDPI, MinimumRasterPdfDpi);
-                    int outputWidth = (int)(pres.PageSetup.SlideWidth * pdfDpi / 72.0);
-                    int outputHeight = (int)(pres.PageSetup.SlideHeight * pdfDpi / 72.0);
-                    using (var pdf = new RasterPdfDocument(stagingPath, pages.Count))
-                    {
-                        foreach (int slideNumber in pages)
-                        {
-                            using (var tempFile = new TempFile("png"))
-                            {
-                                pres.Slides[slideNumber].Export(tempFile.Path, "PNG", outputWidth, outputHeight);
-                                using (var image = System.Drawing.Image.FromFile(tempFile.Path))
-                                using (var croppedImage = enableCropWhiteSpace
-                                    ? CropWhiteSpace(image, whiteSpaceMargin)
-                                    : new System.Drawing.Bitmap(image))
-                                {
-                                    pdf.AddPage(croppedImage, pdfDpi);
-                                }
-                            }
-                            progressForm.UpdateProgress();
-                            System.Windows.Forms.Application.DoEvents();
-                        }
-                        pdf.Complete();
-                    }
-                }
-
-                VerifyOutputFile(stagingPath);
-                CommitOutput(stagingPath, fullPath);
-            }
-            finally
-            {
-                if (File.Exists(stagingPath)) File.Delete(stagingPath);
-            }
-        }
-
-        private void ExportVectorPdf(PowerPoint.Presentation pres, Tuple<int, int> pageRange, string outputPath)
-        {
-            PowerPoint.PrintRanges ranges = pres.PrintOptions.Ranges;
-            var savedRanges = new List<Tuple<int, int>>();
-            for (int i = 1; i <= ranges.Count; i++)
-            {
-                PowerPoint.PrintRange saved = ranges[i];
-                savedRanges.Add(Tuple.Create(saved.Start, saved.End));
-            }
-            ranges.ClearAll();
-            PowerPoint.PrintRange range = ranges.Add(pageRange.Item1, pageRange.Item2);
-
-            try
-            {
-                pres.ExportAsFixedFormat(
-                    outputPath,
-                    PowerPoint.PpFixedFormatType.ppFixedFormatTypePDF,
-                    PowerPoint.PpFixedFormatIntent.ppFixedFormatIntentPrint,
-                    Office.MsoTriState.msoFalse,
-                    PowerPoint.PpPrintHandoutOrder.ppPrintHandoutVerticalFirst,
-                    PowerPoint.PpPrintOutputType.ppPrintOutputSlides,
-                    Office.MsoTriState.msoFalse,
-                    range,
-                    PowerPoint.PpPrintRangeType.ppPrintSlideRange,
-                    string.Empty,
-                    true,
-                    true,
-                    true,
-                    false,
-                    false,
-                    Type.Missing);
-            }
-            finally
-            {
-                ranges.ClearAll();
-                foreach (var savedRange in savedRanges)
-                    ranges.Add(savedRange.Item1, savedRange.Item2);
-            }
-        }
-
-        private static IEnumerable<Tuple<int, int>> ToContiguousRanges(IList<int> pages)
-        {
-            int start = pages[0];
-            int end = start;
-            for (int i = 1; i < pages.Count; i++)
-            {
-                if (pages[i] == end + 1)
-                {
-                    end = pages[i];
-                    continue;
-                }
-                yield return Tuple.Create(start, end);
-                start = end = pages[i];
-            }
-            yield return Tuple.Create(start, end);
-        }
-
-        private string ConsumeSelectedFileName()
-        {
-            if (string.IsNullOrEmpty(selectedExportFileName)) return null;
-            string fileName = selectedExportFileName;
-            selectedExportFileName = string.Empty;
-            return fileName;
-        }
-
-        private static void VerifyOutputFile(string path)
-        {
-            if (!File.Exists(path) || new FileInfo(path).Length == 0)
-                throw new IOException("导出文件未创建或内容为空。");
-        }
-
-        private static string CreateStagingPath(string outputPath)
-        {
-            string directory = Path.GetDirectoryName(outputPath);
-            string extension = Path.GetExtension(outputPath);
-            string baseName = Path.GetFileNameWithoutExtension(outputPath);
-            return Path.Combine(directory, baseName + "." + Guid.NewGuid().ToString("N") + ".part" + extension);
-        }
-
-        private static void CommitOutput(string stagingPath, string outputPath)
-        {
-            if (File.Exists(outputPath))
-            {
-                try
-                {
-                    File.Replace(stagingPath, outputPath, null, true);
+                    SetStatusBar("请先打开演示文稿后再使用尺寸检查");
                     return;
                 }
-                catch (PlatformNotSupportedException) { }
-                catch (IOException) { }
-            }
-            File.Move(stagingPath, outputPath);
-        }
 
-        private System.Drawing.Image CropWhiteSpace(System.Drawing.Image image, int margin)
-        {
-            try
-            {
-                // Convert once to a predictable BGRA layout, then scan the raw buffer.
-                // GetPixel incurs a GDI+ call per pixel and is prohibitively slow at 600 DPI.
-                using (var bitmap = new System.Drawing.Bitmap(
-                    image.Width,
-                    image.Height,
-                    System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                SyncControlsSoftForInspect();
+
+                double marginMm = (options.ExportSelectionOnly || options.CropWhiteSpace) ? options.MarginMm : 0.0;
+                SlideFigureMetrics metrics = SlideSelectionScope.InspectActiveSlideOrSelection(app, pres, marginMm);
+                OutputFileService.ReleaseComObject(pres);
+                pres = null;
+
+                Func<List<SlideFigureMetrics>> inspectAllSlides = () =>
                 {
-                    int width = bitmap.Width;
-                    int height = bitmap.Height;
-
-                    using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
-                    {
-                        graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-                        graphics.DrawImage(image, 0, 0, width, height);
-                    }
-
-                    // 找到非白色区域的边界
-                    int left = width;
-                    int top = height;
-                    int right = 0;
-                    int bottom = 0;
-
-                    var rectangle = new System.Drawing.Rectangle(0, 0, width, height);
-                    var data = bitmap.LockBits(
-                        rectangle,
-                        System.Drawing.Imaging.ImageLockMode.ReadOnly,
-                        System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    PowerPoint.Presentation activePres = null;
                     try
                     {
-                        int stride = Math.Abs(data.Stride);
-                        // A full 600-DPI slide can require more than 140 MB here. Reuse one row buffer.
-                        var pixels = new byte[stride];
-
-                        for (int y = 0; y < height; y++)
-                        {
-                            var rowPointer = new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride);
-                            System.Runtime.InteropServices.Marshal.Copy(rowPointer, pixels, 0, stride);
-                            for (int x = 0; x < width; x++)
-                            {
-                                int offset = x * 4;
-                                if (!IsWhitePixel(pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3]))
-                                {
-                                    left = Math.Min(left, x);
-                                    top = Math.Min(top, y);
-                                    right = Math.Max(right, x);
-                                    bottom = Math.Max(bottom, y);
-                                }
-                            }
-                        }
+                        activePres = GetActivePresentationOrNull();
+                        if (activePres == null)
+                            return new List<SlideFigureMetrics>();
+                        return SlideSelectionScope.InspectAllSlides(activePres, marginMm);
                     }
                     finally
                     {
-                        bitmap.UnlockBits(data);
+                        OutputFileService.ReleaseComObject(activePres);
                     }
+                };
 
-                    // An entirely blank slide has no crop rectangle. Handle it before applying
-                    // the requested margin, otherwise a positive margin can make the rectangle
-                    // invalid and force the exception fallback below.
-                    if (left == width)
+                Action<int> navigateToSlide = slideIdx =>
+                {
+                    PowerPoint.DocumentWindow win = null;
+                    PowerPoint.View view = null;
+                    try
                     {
-                        var unchanged = new System.Drawing.Bitmap(bitmap);
-                        unchanged.SetResolution(image.HorizontalResolution, image.VerticalResolution);
-                        return unchanged;
+                        win = app.ActiveWindow;
+                        if (win != null)
+                        {
+                            view = win.View;
+                            if (view != null)
+                            {
+                                view.GotoSlide(slideIdx);
+                                SetStatusBar("已跳转到第 " + slideIdx + " 页");
+                            }
+                        }
                     }
-
-                    // 添加边距
-                    left = Math.Max(0, left - margin);
-                    top = Math.Max(0, top - margin);
-                    right = Math.Min(width - 1, right + margin);
-                    bottom = Math.Min(height - 1, bottom + margin);
-
-                    // 创建裁剪后的图片
-                    int newWidth = right - left + 1;
-                    int newHeight = bottom - top + 1;
-                    var croppedBitmap = new System.Drawing.Bitmap(newWidth, newHeight);
-
-                    using (var graphics = System.Drawing.Graphics.FromImage(croppedBitmap))
+                    catch (Exception navEx)
                     {
-                        graphics.DrawImage(bitmap, 
-                            new System.Drawing.Rectangle(0, 0, newWidth, newHeight),
-                            new System.Drawing.Rectangle(left, top, newWidth, newHeight),
-                            System.Drawing.GraphicsUnit.Pixel);
+                        SetStatusBar("跳转幻灯片失败：" + navEx.Message);
                     }
+                    finally
+                    {
+                        OutputFileService.ReleaseComObject(view);
+                        OutputFileService.ReleaseComObject(win);
+                    }
+                };
 
-                    // 设置DPI
-                    croppedBitmap.SetResolution(image.HorizontalResolution, image.VerticalResolution);
+                OfficeDialogs.ShowInspectionDialog(metrics, options, inspectAllSlides, navigateToSlide);
+            }
+            catch (Exception ex)
+            {
+                ShowMessageBox(
+                    text: string.Format("尺寸检查失败：{0}", ex.Message),
+                    caption: "尺寸检查",
+                    buttons: MessageBoxButtons.OK,
+                    icon: MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                OutputFileService.ReleaseComObject(pres);
+            }
+        }
 
-                    return croppedBitmap;
+        private void SyncControlsSoftForInspect()
+        {
+            string fmt = (comboBox2.Text ?? string.Empty).Trim().ToLowerInvariant();
+            if (IsSupportedFormat(fmt))
+                options.Format = fmt;
+
+            int parsedDpi;
+            if (TryParseDpi(comboBox1.Text, out parsedDpi))
+                options.Dpi = parsedDpi;
+
+            if (checkBoxGrayscale != null)
+                options.Grayscale = checkBoxGrayscale.Checked;
+
+            if (checkBoxTimestamp != null)
+                options.AppendTimestamp = checkBoxTimestamp.Checked;
+
+            if (comboScope != null)
+            {
+                bool parsedScope;
+                if (TryParseScopeMode(comboScope.Text, out parsedScope))
+                    options.ExportSelectionOnly = parsedScope;
+            }
+
+            if (comboCrop != null && !options.ExportSelectionOnly)
+            {
+                bool parsedCrop;
+                if (TryParseCropMode(comboCrop.Text, out parsedCrop))
+                    options.CropWhiteSpace = parsedCrop;
+            }
+
+            int parsedMargin;
+            if (editBox2 != null && TryParseMarginValue(editBox2.Text, options.MarginReferenceDpi, options.MarginUnit, out parsedMargin))
+                options.MarginPixels = parsedMargin;
+
+            if (checkBoxTransparent != null)
+                options.TransparentBackground = checkBoxTransparent.Checked;
+        }
+
+        private void ButtonOpenFolder_Click(object sender, RibbonControlEventArgs e)
+        {
+            PowerPoint.Presentation pres = null;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(options.OutputFolder) || !Directory.Exists(options.OutputFolder))
+                {
+                    try
+                    {
+                        pres = GetActivePresentationOrNull();
+                        EnsureOutputFolderReady(pres, allowPickerFallback: false);
+                    }
+                    finally
+                    {
+                        OutputFileService.ReleaseComObject(pres);
+                        pres = null;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(options.OutputFolder) || !Directory.Exists(options.OutputFolder))
+                {
+                    SetStatusBar("尚未设置导出目录，请先点击“选择文件夹”");
+                    return;
+                }
+
+                Process.Start("explorer.exe", options.OutputFolder);
+                SetStatusBar("已打开：" + options.OutputFolder);
+            }
+            catch (Exception ex)
+            {
+                SetStatusBar("打开导出目录失败：" + ex.Message);
+            }
+            finally
+            {
+                OutputFileService.ReleaseComObject(pres);
+            }
+        }
+
+        private void ButtonLocateExport_Click(object sender, RibbonControlEventArgs e)
+        {
+            string path = lastExportedFile;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                lastExportedFile = null;
+                SetExportControlsEnabled(!isExporting);
+                SetStatusBar("找不到最近导出的文件，可能已移动或删除。");
+                return;
+            }
+
+            try
+            {
+                Process.Start("explorer.exe", "/select,\"" + path + "\"");
+                SetStatusBar("已定位：" + path);
+            }
+            catch (Exception ex)
+            {
+                SetStatusBar("定位导出文件失败：" + ex.Message);
+            }
+        }
+
+        private void ButtonCopyExportPath_Click(object sender, RibbonControlEventArgs e)
+        {
+            string path = lastExportedFile;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                lastExportedFile = null;
+                SetExportControlsEnabled(!isExporting);
+                SetStatusBar("找不到最近导出的文件，无法复制路径。");
+                return;
+            }
+
+            try
+            {
+                Clipboard.SetText(path);
+                SetStatusBar("已复制文件路径：" + path);
+            }
+            catch (Exception ex)
+            {
+                SetStatusBar("复制文件路径失败：" + ex.Message);
+            }
+        }
+
+        private void ButtonCopyExportFile_Click(object sender, RibbonControlEventArgs e)
+        {
+            string path = lastExportedFile;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                lastExportedFile = null;
+                SetExportControlsEnabled(!isExporting);
+                SetStatusBar("找不到最近导出的文件，无法复制文件。");
+                return;
+            }
+
+            try
+            {
+                var files = new System.Collections.Specialized.StringCollection();
+                files.Add(path);
+                Clipboard.SetFileDropList(files);
+                SetStatusBar("已复制文件到剪贴板：" + Path.GetFileName(path));
+            }
+            catch (Exception ex)
+            {
+                SetStatusBar("复制文件失败：" + ex.Message);
+            }
+        }
+
+        private void ButtonViewExportReport_Click(object sender, RibbonControlEventArgs e)
+        {
+            if (lastExportReport == null)
+            {
+                SetStatusBar("本次会话尚未执行导出，暂无导出报告。");
+                return;
+            }
+
+            try
+            {
+                OfficeDialogs.ShowExportReportDialog(lastExportReport);
+            }
+            catch (Exception ex)
+            {
+                SetStatusBar("打开导出报告失败：" + ex.Message);
+            }
+        }
+
+        private void ButtonExportPreview_Click(object sender, RibbonControlEventArgs e)
+        {
+            if (isExporting)
+            {
+                SetStatusBar("正在导出中，请稍候再预览…");
+                return;
+            }
+
+            PowerPoint.Presentation pres = null;
+            PowerPoint.Slides slides = null;
+            try
+            {
+                pres = GetActivePresentationOrNull();
+                if (pres == null)
+                {
+                    SetStatusBar("请先打开演示文稿后再使用导出预览");
+                    return;
+                }
+
+                SyncControlsSoftForInspect();
+                if (!options.ExportSelectionOnly)
+                    ReadPageRangeFromControls();
+                ExportOptions previewOptions = options.Clone();
+                if (previewOptions.Grayscale)
+                    previewOptions.TransparentBackground = false;
+
+                string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+                string dotExt = "." + (previewOptions.Format ?? "pdf").Trim().ToLowerInvariant();
+                DialogResult previewResult = DialogResult.Cancel;
+
+                if (previewOptions.ExportSelectionOnly)
+                {
+                    using (var selScope = SlideSelectionScope.CreateFromActiveSelection(app, pres))
+                    {
+                        previewOptions.CropWhiteSpace = true;
+                        string fileName = BuildAutoFileName(previewOptions, pres.Name, selScope.SlideIndex, 1, dotExt, timestamp);
+                        using (ExportPreviewResult preview = ImageExportService.CaptureExportPreview(pres, selScope.SlideIndex, previewOptions, fileName))
+                        {
+                            previewResult = OfficeDialogs.ShowExportPreviewDialog(preview);
+                        }
+                    }
+                }
+                else
+                {
+                    slides = pres.Slides;
+                    List<string> omittedTokens;
+                    List<int> pages = PageRangeParser.Parse(
+                        previewOptions.PageRangeText,
+                        slides.Count,
+                        GetCurrentActiveSlideIndex,
+                        out omittedTokens);
+                    if (pages.Count == 0)
+                        throw new InvalidOperationException("没有有效的幻灯片可预览，请检查页码范围。");
+
+                    int targetSlide = pages[0];
+                    int? nameSlide = (string.Equals(previewOptions.Format, "pdf", StringComparison.OrdinalIgnoreCase) && !previewOptions.PdfSplitPerSlide)
+                        ? (int?)null
+                        : targetSlide;
+                    string fileName = BuildAutoFileName(previewOptions, pres.Name, nameSlide, 1, dotExt, timestamp);
+
+                    using (ExportPreviewResult preview = ImageExportService.CaptureExportPreview(pres, targetSlide, previewOptions, fileName))
+                    {
+                        previewResult = OfficeDialogs.ShowExportPreviewDialog(preview);
+                    }
+                }
+
+                OutputFileService.ReleaseComObject(slides);
+                slides = null;
+                OutputFileService.ReleaseComObject(pres);
+                pres = null;
+
+                if (previewResult == DialogResult.OK)
+                {
+                    Button2_Click(sender, e);
                 }
             }
             catch (Exception ex)
             {
-                // 裁剪失败不应丢失已成功渲染的页面，降级为保留原图。
-                Debug.WriteLine($"裁剪白边失败，保留原图：{ex}");
-                return new System.Drawing.Bitmap(image);
-            }
-        }
-
-        private static bool IsWhitePixel(byte blue, byte green, byte red, byte alpha)
-        {
-            // 透明像素与接近白色的像素都视为可裁切的背景。
-            const int tolerance = 10;
-            return alpha <= tolerance ||
-                   (red >= 255 - tolerance &&
-                    green >= 255 - tolerance &&
-                    blue >= 255 - tolerance);
-        }
-
-        private System.Drawing.Imaging.ImageFormat GetImageFormat(string format)
-        {
-            switch (format.ToLower())
-            {
-                case "png":
-                    return System.Drawing.Imaging.ImageFormat.Png;
-                case "jpg":
-                    return System.Drawing.Imaging.ImageFormat.Jpeg;
-                case "bmp":
-                    return System.Drawing.Imaging.ImageFormat.Bmp;
-                case "tif":
-                    return System.Drawing.Imaging.ImageFormat.Tiff;
-                default:
-                    return System.Drawing.Imaging.ImageFormat.Png;
-            }
-        }
-
-        private System.Drawing.Imaging.EncoderParameters GetEncoderParameters(string format)
-        {
-            if (format.ToLower() == "jpg")
-            {
-                var encoderParams = new System.Drawing.Imaging.EncoderParameters(1);
-                encoderParams.Param[0] = new System.Drawing.Imaging.EncoderParameter(
-                    System.Drawing.Imaging.Encoder.Quality,
-                    100L
-                );
-                return encoderParams;
-            }
-            if (format.ToLower() == "tif")
-            {
-                var encoderParams = new System.Drawing.Imaging.EncoderParameters(1);
-                encoderParams.Param[0] = new System.Drawing.Imaging.EncoderParameter(
-                    System.Drawing.Imaging.Encoder.Compression,
-                    (long)System.Drawing.Imaging.EncoderValue.CompressionLZW
-                );
-                return encoderParams;
-            }
-            return null;
-        }
-
-        private System.Drawing.Imaging.ImageCodecInfo GetEncoder(string format)
-        {
-            var codecs = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders();
-            string mimeType;
-            switch (format.ToLower())
-            {
-                case "jpg":
-                    mimeType = "image/jpeg";
-                    break;
-                case "png":
-                    mimeType = "image/png";
-                    break;
-                case "bmp":
-                    mimeType = "image/bmp";
-                    break;
-                case "tif":
-                    mimeType = "image/tiff";
-                    break;
-                default:
-                    mimeType = "image/png";
-                    break;
-            }
-            return codecs.FirstOrDefault(codec => codec.MimeType == mimeType);
-        }
-
-        private class TempFile : IDisposable
-        {
-            public string Path { get; }
-            public TempFile(string extension)
-            {
-                Path = System.IO.Path.Combine(
-                    System.IO.Path.GetTempPath(),
-                    $"temp_{Guid.NewGuid()}.{extension}"
-                );
-            }
-
-            public void Dispose()
-            {
-                try
+                if (IsSoftExportException(ex))
                 {
-                    if (File.Exists(Path))
-                    {
-                        File.Delete(Path);
-                    }
+                    SetStatusBar(ex.Message);
                 }
-                catch
+                else
                 {
-                    // 忽略清理临时文件时的错误
+                    ShowMessageBox(
+                        text: string.Format("导出预览失败：{0}", ex.Message),
+                        caption: "导出预览",
+                        buttons: MessageBoxButtons.OK,
+                        icon: MessageBoxIcon.Warning);
                 }
             }
+            finally
+            {
+                OutputFileService.ReleaseComObject(slides);
+                OutputFileService.ReleaseComObject(pres);
+            }
         }
-        #endregion
+
+        private void ButtonNamingRules_Click(object sender, RibbonControlEventArgs e)
+        {
+            PowerPoint.Presentation pres = null;
+            try
+            {
+                pres = GetActivePresentationOrNull();
+                string sampleDeckName = pres != null ? pres.Name : "Manuscript.pptx";
+                OutputFileService.ReleaseComObject(pres);
+                pres = null;
+
+                if (OfficeDialogs.ShowNamingRulesDialog(options, sampleDeckName))
+                {
+                    SettingsService.Save(options);
+                    SetStatusBar("已更新文件命名规则：" + options.FileNameTemplate);
+                }
+            }
+            catch (Exception ex)
+            {
+                SetStatusBar("打开命名规则设置失败：" + ex.Message);
+            }
+            finally
+            {
+                OutputFileService.ReleaseComObject(pres);
+            }
+        }
 
         private void button3_Click(object sender, RibbonControlEventArgs e)
         {
             try
             {
-                DialogResult result = ShowMessageBox(
-                    text: "PPT 导出工具\n\n" +
-                    "开发者：Shikun\n" +
-                    "版本：6.0.1\n" +
-                    "联系方式：shikun.creative@gmail.com\n\n" +
-                    "是否访问开发者主页？",
-                    caption: "开发者信息",
-                    buttons: MessageBoxButtons.YesNo,
-                    icon: MessageBoxIcon.Information
-                );
-
-                if (result == DialogResult.Yes)
-                {
-                    System.Diagnostics.Process.Start("https://groele.github.io/SK-Creative.github.io/");
-                }
+                OfficeDialogs.ShowAboutDialog();
             }
             catch (Exception ex)
             {
                 ShowMessageBox(
-                    text: $"打开开发者主页失败：{ex.Message}",
+                    text: string.Format("打开关于窗口失败：{0}", ex.Message),
                     caption: "错误",
                     buttons: MessageBoxButtons.OK,
                     icon: MessageBoxIcon.Error
@@ -909,53 +2143,18 @@ namespace ExportSlidesWithDPIDoing
 
         private void button4_Click_1(object sender, RibbonControlEventArgs e)
         {
-            ShowMessageBox(
-                text: "PPT 导出工具：\n\n" +
-                "基本功能：\n" +
-                "   - 支持 PDF、JPG、PNG、BMP、TIF\n" +
-                "   - 灵活的 DPI 设置\n" +
-                "   - 灵活的导出范围选择\n" +
-                "   - 可裁剪图片与 PDF 的白边\n\n" +
-                "PDF 说明：\n" +
-                "   - 未勾选裁剪：使用 PowerPoint 原生矢量 PDF。\n" +
-                "   - 勾选裁剪：按所选 DPI 裁切后生成 PDF。\n" +
-                "   - 非连续页码导出时，为保留页码选择，会生成高分辨率图像 PDF。\n\n",
-                caption: "关于",
-                buttons: MessageBoxButtons.OK,
-                icon: MessageBoxIcon.Information
-            );
-        }
-
-        private void CheckBox1_Click(object sender, RibbonControlEventArgs e)
-        {
-            if (checkBox1 != null)
+            try
             {
-                enableCropWhiteSpace = checkBox1.Checked;
-                if (editBox2 != null)
-                {
-                    editBox2.Enabled = enableCropWhiteSpace;
-                }
+                OfficeDialogs.ShowGuideDialog();
             }
-        }
-
-        private void EditBox2_TextChanged(object sender, RibbonControlEventArgs e)
-        {
-            if (editBox2 != null)
+            catch (Exception ex)
             {
-                if (int.TryParse(editBox2.Text, out int margin) && margin >= 0)
-                {
-                    whiteSpaceMargin = margin;
-                }
-                else
-                {
-                    ShowMessageBox(
-                        text: "请输入有效的留白大小（非负整数）",
-                        caption: "输入错误",
-                        buttons: MessageBoxButtons.OK,
-                        icon: MessageBoxIcon.Warning
-                    );
-                    editBox2.Text = whiteSpaceMargin.ToString();
-                }
+                ShowMessageBox(
+                    text: string.Format("打开使用说明失败：{0}", ex.Message),
+                    caption: "错误",
+                    buttons: MessageBoxButtons.OK,
+                    icon: MessageBoxIcon.Error
+                );
             }
         }
 
@@ -963,24 +2162,139 @@ namespace ExportSlidesWithDPIDoing
         {
             try
             {
-                string initialFolder = !string.IsNullOrEmpty(saveFolderPath) && Directory.Exists(saveFolderPath)
-                    ? saveFolderPath
+                string initialFolder = !string.IsNullOrEmpty(options.OutputFolder) && Directory.Exists(options.OutputFolder)
+                    ? options.OutputFolder
                     : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+
                 string selectedFolder = SelectFolderWithPowerPoint(initialFolder);
                 if (!string.IsNullOrEmpty(selectedFolder))
                 {
-                    saveFolderPath = selectedFolder;
-                    EnsureOutputFolderIsWritable();
+                    CommitSharedOutputFolder(selectedFolder);
+                    SetStatusBar("导出目录已更新，「导出」和「另存为」将使用：" + selectedFolder);
                 }
             }
             catch (Exception ex)
             {
                 ShowMessageBox(
-                    text: $"选择路径时发生错误：{ex.Message}\n请重试",
+                    text: string.Format("选择路径时发生错误：{0}\n请重试", ex.Message),
                     caption: "错误",
                     buttons: MessageBoxButtons.OK,
                     icon: MessageBoxIcon.Error
                 );
+            }
+        }
+
+        /// <summary>
+        /// Prefer an existing folder; otherwise create ExportedFigures beside the deck (or under Documents).
+        /// Folder picker is only a last-resort fallback when allowPickerFallback is true.
+        /// The resolved folder is the single path shared by Export and Save As.
+        /// </summary>
+        private void EnsureOutputFolderReady(PowerPoint.Presentation pres, bool allowPickerFallback)
+        {
+            try
+            {
+                string folder = ResolveSharedOutputFolder(pres, announceAutoFolder: true);
+                if (!string.IsNullOrEmpty(folder))
+                    return;
+            }
+            catch (Exception autoEx)
+            {
+                Debug.WriteLine("Auto export folder failed: " + autoEx.Message);
+                if (!allowPickerFallback)
+                    throw;
+            }
+
+            string baseDir = GetDefaultInitialFolder(pres);
+            string chosenFolder = SelectFolderWithPowerPoint(baseDir);
+            if (string.IsNullOrWhiteSpace(chosenFolder))
+                throw new InvalidOperationException("未选择导出文件夹，已取消导出。");
+
+            CommitSharedOutputFolder(chosenFolder);
+        }
+
+        /// <summary>
+        /// Returns the one folder used by both Export and Save As.
+        /// A folder chosen with 「选择文件夹」 or a previous Save As wins; otherwise ExportedFigures is created and remembered.
+        /// </summary>
+        private string ResolveSharedOutputFolder(PowerPoint.Presentation pres, bool announceAutoFolder)
+        {
+            if (!string.IsNullOrWhiteSpace(options.OutputFolder) && Directory.Exists(options.OutputFolder))
+            {
+                OutputFileService.EnsureOutputFolderIsWritable(options.OutputFolder);
+                return options.OutputFolder;
+            }
+
+            string baseDir = GetDefaultInitialFolder(pres);
+            string autoFolder = Path.Combine(baseDir, AutoExportFolderName);
+            Directory.CreateDirectory(autoFolder);
+            OutputFileService.EnsureOutputFolderIsWritable(autoFolder);
+            CommitSharedOutputFolder(autoFolder);
+            if (announceAutoFolder)
+                SetStatusBar("已自动使用导出目录：" + autoFolder);
+            return autoFolder;
+        }
+
+        private void CommitSharedOutputFolder(string folder)
+        {
+            OutputFileService.EnsureOutputFolderIsWritable(folder);
+            options.OutputFolder = folder;
+            UpdateOutputFolderSuperTip();
+            SettingsService.Save(options);
+        }
+
+        private void NotifyExportSucceeded(int pageCount, string folder)
+        {
+            string folderText = string.IsNullOrEmpty(folder) ? string.Empty : folder;
+            string msg;
+            if (!string.IsNullOrEmpty(omittedPageNote))
+            {
+                exportCompletionMessage = string.IsNullOrEmpty(exportCompletionMessage)
+                    ? omittedPageNote
+                    : exportCompletionMessage + "；" + omittedPageNote;
+            }
+            if (!string.IsNullOrEmpty(exportCompletionMessage))
+            {
+                msg = exportCompletionMessage + " → " + folderText;
+            }
+            else
+            {
+                msg = pageCount <= 1
+                    ? "导出完成 → " + folderText
+                    : string.Format(CultureInfo.InvariantCulture, "已导出 {0} 页 → {1}", pageCount, folderText);
+            }
+
+            if (progressForm != null && !progressForm.IsDisposed)
+            {
+                try
+                {
+                    // Non-blocking complete flash; host closes the form in finally without Sleep.
+                    progressForm.ShowCompleted(folderText);
+                    progressForm.Refresh();
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("Progress complete flash failed: " + ex.Message);
+                }
+            }
+
+            SetStatusBar(msg);
+        }
+
+        private void SetStatusBar(string text)
+        {
+            try
+            {
+                if (app == null)
+                    return;
+
+                // StatusBar is available at runtime on PowerPoint.Application but may be
+                // missing from the embedded interop type library used at compile time.
+                dynamic powerPoint = app;
+                powerPoint.StatusBar = text ?? string.Empty;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("StatusBar update failed: " + ex.Message);
             }
         }
 
@@ -989,278 +2303,489 @@ namespace ExportSlidesWithDPIDoing
             object dialogObject = null;
             try
             {
-                // PowerPoint's FileDialog matches the Office-native file/folder picker UI.
                 dynamic powerPoint = app;
                 dialogObject = powerPoint.FileDialog(Office.MsoFileDialogType.msoFileDialogFolderPicker);
                 dynamic dialog = dialogObject;
                 dialog.Title = "选择导出文件夹";
                 dialog.ButtonName = "选择文件夹";
-                dialog.InitialFileName = initialFolder.EndsWith(Path.DirectorySeparatorChar.ToString())
+                dialog.InitialFileName = initialFolder.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
                     ? initialFolder
                     : initialFolder + Path.DirectorySeparatorChar;
-                if (dialog.Show() != -1) return null;
+                if (dialog.Show() != -1)
+                    return null;
 
                 dynamic selectedItems = dialog.SelectedItems;
                 return Convert.ToString(selectedItems[1]);
             }
             finally
             {
-                ReleaseComObject(dialogObject);
+                OutputFileService.ReleaseComObject(dialogObject);
             }
-        }
-
-        private static void ReleaseComObject(object value)
-        {
-            if (value != null && System.Runtime.InteropServices.Marshal.IsComObject(value))
-                System.Runtime.InteropServices.Marshal.FinalReleaseComObject(value);
         }
 
         private void button6_Click_1(object sender, RibbonControlEventArgs e)
         {
             if (isExporting)
             {
-                ShowMessageBox(
-                    text: "正在导出中，请等待当前任务完成",
-                    caption: "导出中",
-                    buttons: MessageBoxButtons.OK,
-                    icon: MessageBoxIcon.Warning
-                );
+                SetStatusBar("正在导出中，请稍候…");
                 return;
             }
 
+            PowerPoint.Presentation pres = null;
             try
             {
+                pres = GetActivePresentationOrNull();
+                if (pres == null)
+                    throw new InvalidOperationException("当前没有打开的演示文稿。");
+
+                string sharedFolder = ResolveSharedOutputFolder(pres, announceAutoFolder: false);
+
                 using (var saveDialog = new SaveFileDialog())
                 {
-                    saveDialog.Title = "选择导出文件保存位置";
-                    saveDialog.Filter = "PDF 文件|*.pdf|JPEG 图片|*.jpg|PNG 图片|*.png|BMP 图片|*.bmp|TIFF 图片|*.tif|所有文件|*.*";
-                    // 根据当前导出格式设置默认文件名和扩展名
-                    string ext = exportFormat.ToLower();
-                    string defaultName = "Fig." + ext;
-                    saveDialog.FileName = defaultName;
-                    // 设置FilterIndex与格式对应
+                    saveDialog.Title = "另存为";
+                    saveDialog.Filter =
+                        "PDF 矢量文件|*.pdf|SVG 矢量图|*.svg|EMF 矢量图|*.emf|EPS 矢量图|*.eps|TIFF 图片|*.tif|PNG 图片|*.png|JPEG 图片|*.jpg|BMP 图片|*.bmp|所有文件|*.*";
+
+                    string ext = (options.Format ?? "pdf").Trim().ToLowerInvariant();
+                    if (!IsSupportedFormat(ext))
+                        ext = "pdf";
+
+                    // A full path is required. SaveFileDialog otherwise reopens its own last directory
+                    // and ignores the folder shared with Export.
+                    saveDialog.InitialDirectory = sharedFolder;
+                    saveDialog.RestoreDirectory = true;
+                    saveDialog.FileName = Path.Combine(sharedFolder, SuggestDefaultSaveAsFileName(ext));
                     switch (ext)
                     {
                         case "pdf": saveDialog.FilterIndex = 1; break;
-                        case "jpg": saveDialog.FilterIndex = 2; break;
-                        case "png": saveDialog.FilterIndex = 3; break;
-                        case "bmp": saveDialog.FilterIndex = 4; break;
+                        case "svg": saveDialog.FilterIndex = 2; break;
+                        case "emf": saveDialog.FilterIndex = 3; break;
+                        case "eps": saveDialog.FilterIndex = 4; break;
                         case "tif": saveDialog.FilterIndex = 5; break;
+                        case "png": saveDialog.FilterIndex = 6; break;
+                        case "jpg": saveDialog.FilterIndex = 7; break;
+                        case "bmp": saveDialog.FilterIndex = 8; break;
                         default: saveDialog.FilterIndex = 1; break;
                     }
-                    saveDialog.InitialDirectory = !string.IsNullOrEmpty(saveFolderPath) && Directory.Exists(saveFolderPath) 
-                        ? saveFolderPath 
-                        : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
 
-                    if (saveDialog.ShowDialog() == DialogResult.OK)
+                    if (saveDialog.ShowDialog() != DialogResult.OK)
+                        return;
+
+                    string selectedPath = Path.GetDirectoryName(saveDialog.FileName);
+                    string selectedFileName = Path.GetFileName(saveDialog.FileName);
+
+                    if (string.IsNullOrEmpty(selectedPath))
                     {
-                        string selectedPath = Path.GetDirectoryName(saveDialog.FileName);
-                        string selectedFileName = Path.GetFileName(saveDialog.FileName);
-                        
-                        // 检查路径是否有效
-                        if (string.IsNullOrEmpty(selectedPath))
-                        {
-                            ShowMessageBox(
-                                text: "请选择有效的保存路径",
-                                caption: "路径无效",
-                                buttons: MessageBoxButtons.OK,
-                                icon: MessageBoxIcon.Warning
-                            );
-                            return;
-                        }
+                        ShowMessageBox(
+                            text: "请选择有效的保存路径。",
+                            caption: "路径无效",
+                            buttons: MessageBoxButtons.OK,
+                            icon: MessageBoxIcon.Warning
+                        );
+                        return;
+                    }
 
-                        // 检查文件是否可写
+                    try
+                    {
+                        OutputFileService.EnsureOutputFolderIsWritable(selectedPath);
+                        OutputFileService.CheckLocalDriveFreeSpace(selectedPath);
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        ShowMessageBox(
+                            text: "没有权限在所选目录创建文件。",
+                            caption: "权限不足",
+                            buttons: MessageBoxButtons.OK,
+                            icon: MessageBoxIcon.Error
+                        );
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        ShowMessageBox(
+                            text: string.Format("保存路径检查失败：{0}\n请选择其他路径。", ex.Message),
+                            caption: "路径错误",
+                            buttons: MessageBoxButtons.OK,
+                            icon: MessageBoxIcon.Error
+                        );
+                        return;
+                    }
+
+                    string fullPath = Path.Combine(selectedPath, selectedFileName);
+                    if (File.Exists(fullPath))
+                    {
                         try
                         {
-                            string fullPath = Path.Combine(selectedPath, selectedFileName);
-                            if (File.Exists(fullPath))
+                            FileAttributes attributes = File.GetAttributes(fullPath);
+                            if ((attributes & FileAttributes.ReadOnly) == FileAttributes.ReadOnly)
                             {
-                                // 尝试打开文件以检查是否可写
-                                using (FileStream fs = File.Open(fullPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                                {
-                                    // 文件未被占用，可以继续
-                                }
-                                // 确保文件没有被设置为只读
-                                FileAttributes attributes = File.GetAttributes(fullPath);
-                                if ((attributes & FileAttributes.ReadOnly) == FileAttributes.ReadOnly)
-                                {
-                                    ShowMessageBox(
-                                        text: "所选文件是只读的，无法替换",
-                                        caption: "文件只读",
-                                        buttons: MessageBoxButtons.OK,
-                                        icon: MessageBoxIcon.Error
-                                    );
-                                    return;
-                                }
+                                ShowMessageBox(
+                                    text: "所选文件是只读的，无法替换。",
+                                    caption: "文件只读",
+                                    buttons: MessageBoxButtons.OK,
+                                    icon: MessageBoxIcon.Error
+                                );
+                                return;
                             }
-                            else
+
+                            using (FileStream fs = File.Open(fullPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                             {
-                                // 如果文件不存在，检查目录权限
-                                try
-                                {
-                                    string testFile = Path.Combine(selectedPath, "test_write.tmp");
-                                    File.WriteAllText(testFile, "test");
-                                    File.Delete(testFile);
-                                }
-                                catch (UnauthorizedAccessException)
-                                {
-                                    ShowMessageBox(
-                                        text: "没有权限在所选目录创建文件",
-                                        caption: "权限不足",
-                                        buttons: MessageBoxButtons.OK,
-                                        icon: MessageBoxIcon.Error
-                                    );
-                                    return;
-                                }
                             }
                         }
                         catch (IOException)
                         {
                             ShowMessageBox(
-                                text: $"所选文件正在被其他程序使用，无法替换",
+                                text: "所选文件正在被其他程序使用，无法替换。",
                                 caption: "文件被占用",
                                 buttons: MessageBoxButtons.OK,
                                 icon: MessageBoxIcon.Error
                             );
                             return;
                         }
-                        catch (Exception ex)
-                        {
-                            ShowMessageBox(
-                                text: $"检查文件时发生错误：{ex.Message}\n请选择其他文件或路径",
-                                caption: "错误",
-                                buttons: MessageBoxButtons.OK,
-                                icon: MessageBoxIcon.Error
-                            );
-                            return;
-                        }
-
-                        // 检查磁盘空间
-                        try
-                        {
-                            var drive = new DriveInfo(Path.GetPathRoot(selectedPath));
-                            if (drive.AvailableFreeSpace < 1024 * 1024 * 100) // 100MB
-                            {
-                                ShowMessageBox(
-                                    text: "所选磁盘空间不足，请确保有至少100MB的可用空间",
-                                    caption: "空间不足",
-                                    buttons: MessageBoxButtons.OK,
-                                    icon: MessageBoxIcon.Warning
-                                );
-                                return;
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            ShowMessageBox(
-                                text: $"检查磁盘空间时出错：{ex.Message}\n请选择其他路径",
-                                caption: "磁盘错误",
-                                buttons: MessageBoxButtons.OK,
-                                icon: MessageBoxIcon.Error
-                            );
-                            return;
-                        }
-
-                        // 所有检查都通过，保存完整路径和文件名
-                        try
-                        {
-                            saveFolderPath = selectedPath;
-                            selectedExportFileName = selectedFileName;
-                            
-                            // 设置导出格式为选择的文件格式
-                            string extension = Path.GetExtension(selectedFileName).TrimStart('.').ToLower();
-                            if (imageFormatMap.ContainsKey(extension) || extension == "pdf")
-                            {
-                                exportFormat = extension;
-                                comboBox2.Text = extension.ToUpper();
-                            }
-                            else
-                            {
-                                ShowMessageBox(
-                                    text: "不支持的文件格式，请选择 PDF、JPG、PNG、BMP 或 TIF 格式",
-                                    caption: "格式错误",
-                                    buttons: MessageBoxButtons.OK,
-                                    icon: MessageBoxIcon.Warning
-                                );
-                                return;
-                            }
-                            
-                            // 调用导出功能
-                            Button2_Click(sender, e);
-                        }
-                        catch (Exception ex)
-                        {
-                            ShowMessageBox(
-                                text: $"设置导出参数时发生错误：{ex.Message}\n请重试",
-                                caption: "错误",
-                                buttons: MessageBoxButtons.OK,
-                                icon: MessageBoxIcon.Error
-                            );
-                            return;
-                        }
                     }
+
+                    string extension = Path.GetExtension(selectedFileName).TrimStart('.').ToLowerInvariant();
+                    if (!IsSupportedFormat(extension))
+                    {
+                        ShowMessageBox(
+                            text: "不支持的文件格式，请选择 PDF、SVG、EMF、EPS、TIF、PNG、JPG 或 BMP 格式。",
+                            caption: "格式错误",
+                            buttons: MessageBoxButtons.OK,
+                            icon: MessageBoxIcon.Warning
+                        );
+                        return;
+                    }
+
+                    CommitSharedOutputFolder(selectedPath);
+                    options.Format = extension;
+                    selectedExportFileName = selectedFileName;
+
+                    isInitializing = true;
+                    try
+                    {
+                        comboBox2.Text = extension.ToUpperInvariant();
+                        UpdateFormatDependentControls(!isExporting);
+                    }
+                    finally
+                    {
+                        isInitializing = false;
+                    }
+
+                    SettingsService.Save(options);
+                    OutputFileService.ReleaseComObject(pres);
+                    pres = null;
+                    Button2_Click(sender, e);
                 }
             }
             catch (Exception ex)
             {
                 ShowMessageBox(
-                    text: $"选择路径时发生错误：{ex.Message}\n请重试",
+                    text: string.Format("选择路径时发生错误：{0}\n请重试", ex.Message),
                     caption: "错误",
                     buttons: MessageBoxButtons.OK,
                     icon: MessageBoxIcon.Error
                 );
             }
-        }
-    }
-
-    public class ProgressForm : Form
-    {
-        private ProgressBar progressBar;
-        private Label statusLabel;
-        public int TotalSlides { get; set; }
-        private int currentProgress = 0;
-        public ProgressForm()
-        {
-            InitializeComponents();
-        }
-
-        private void InitializeComponents()
-        {
-            this.Text = "导出进度";
-            this.Size = new System.Drawing.Size(400, 150);
-            this.FormBorderStyle = FormBorderStyle.FixedDialog;
-            this.StartPosition = FormStartPosition.CenterScreen;
-            this.MaximizeBox = false;
-            this.MinimizeBox = false;
-            this.TopMost = true;  // 设置窗口始终显示在最顶层
-
-            progressBar = new ProgressBar
+            finally
             {
-                Location = new System.Drawing.Point(20, 20),
-                Size = new System.Drawing.Size(350, 30),
-                Maximum = 100
-            };
-
-            statusLabel = new Label
-            {
-                Location = new System.Drawing.Point(20, 60),
-                Size = new System.Drawing.Size(350, 20),
-                Text = "准备导出..."
-            };
-
-            this.Controls.Add(progressBar);
-            this.Controls.Add(statusLabel);
-        }
-
-        public void UpdateProgress()
-        {
-            if (!IsDisposed && TotalSlides > 0)
-            {
-                currentProgress++;
-                int percentage = Math.Min(100, (int)((float)currentProgress / TotalSlides * 100));
-                progressBar.Value = percentage;
-                statusLabel.Text = $"正在导出... {currentProgress}/{TotalSlides} ({percentage}%)";
+                OutputFileService.ReleaseComObject(pres);
             }
         }
+
+        private string SuggestDefaultSaveAsFileName(string ext)
+        {
+            PowerPoint.Presentation pres = null;
+            PowerPoint.Slides slides = null;
+            try
+            {
+                pres = GetActivePresentationOrNull();
+                if (pres == null)
+                    return "Fig." + ext;
+
+                int? slideNumber = GetCurrentActiveSlideIndex();
+                if (!options.ExportSelectionOnly)
+                {
+                    try
+                    {
+                        ReadPageRangeFromControls();
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // Keep the current slide when the page box is incomplete.
+                    }
+
+                    slides = pres.Slides;
+                    List<int> pages = PageRangeParser.Parse(options.PageRangeText, slides.Count, GetCurrentActiveSlideIndex);
+                    bool mergedPdf = string.Equals(ext, "pdf", StringComparison.OrdinalIgnoreCase)
+                        && !options.PdfSplitPerSlide
+                        && pages.Count > 1;
+                    if (mergedPdf)
+                        slideNumber = null;
+                    else if (pages.Count >= 1)
+                        slideNumber = pages[0];
+                }
+
+                return BuildAutoFileName(options, pres.Name, slideNumber, 1, "." + ext, string.Empty);
+            }
+            catch
+            {
+                return "Fig." + ext;
+            }
+            finally
+            {
+                OutputFileService.ReleaseComObject(slides);
+                OutputFileService.ReleaseComObject(pres);
+            }
+        }
+
+        #endregion
+
+        #region 辅助方法
+
+        private bool IsPdfFormat()
+        {
+            return string.Equals(options.Format, "pdf", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsSupportedFormat(string format)
+        {
+            if (string.IsNullOrWhiteSpace(format))
+                return false;
+
+            string normalized = format.Trim().ToLowerInvariant();
+            return SupportedFormats.Contains(normalized);
+        }
+
+        public static bool TryParseDpi(string text, out int dpi)
+        {
+            dpi = 0;
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+
+            string trimmed = text.Trim();
+            if (trimmed.EndsWith("dpi", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed.Substring(0, trimmed.Length - 3).Trim();
+            }
+
+            if (string.IsNullOrEmpty(trimmed))
+                return false;
+
+            int parsed;
+            if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) && parsed > 0)
+            {
+                dpi = parsed;
+                return true;
+            }
+
+            return false;
+        }
+
+        public static bool TryParseMarginValue(string text, int referenceDpi, out int pixels)
+        {
+            return TryParseMarginValue(text, referenceDpi, MarginUnit.Pixel, out pixels);
+        }
+
+        public static bool TryParseMarginValue(string text, int referenceDpi, MarginUnit preferredUnit, out int pixels)
+        {
+            pixels = 0;
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+
+            string trimmed = text.Trim();
+            MarginUnit explicitUnit;
+            string numberText;
+            if (TrySplitMarginToken(trimmed, out numberText, out explicitUnit))
+                return ConvertMarginToPixels(numberText, explicitUnit, referenceDpi, out pixels);
+
+            return ConvertMarginToPixels(trimmed, preferredUnit, referenceDpi, out pixels);
+        }
+
+        public static string FormatMarginEntry(int marginPixels, int referenceDpi, MarginUnit unit)
+        {
+            double value = MarginInUnit(marginPixels, referenceDpi, unit);
+            if (unit == MarginUnit.Pixel)
+                return Math.Round(value, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture);
+            if (unit == MarginUnit.Inch)
+                return value.ToString("0.###", CultureInfo.InvariantCulture);
+            return value.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
+        private static double MarginInUnit(int marginPixels, int referenceDpi, MarginUnit unit)
+        {
+            double pixels = Math.Max(0, marginPixels);
+            double dpi = Math.Max(1, referenceDpi);
+            switch (unit)
+            {
+                case MarginUnit.Millimetre:
+                    return pixels * 25.4 / dpi;
+                case MarginUnit.Inch:
+                    return pixels / dpi;
+                case MarginUnit.Point:
+                    return pixels * 72.0 / dpi;
+                default:
+                    return pixels;
+            }
+        }
+
+        private static bool TrySplitMarginToken(string text, out string numberText, out MarginUnit unit)
+        {
+            numberText = text ?? string.Empty;
+            unit = MarginUnit.Pixel;
+            string trimmed = numberText.Trim();
+            if (EndsWithUnit(trimmed, "像素", out numberText) || EndsWithUnit(trimmed, "px", out numberText))
+            {
+                unit = MarginUnit.Pixel;
+                return true;
+            }
+            if (EndsWithUnit(trimmed, "毫米", out numberText) || EndsWithUnit(trimmed, "mm", out numberText))
+            {
+                unit = MarginUnit.Millimetre;
+                return true;
+            }
+            if (EndsWithUnit(trimmed, "英寸", out numberText) || EndsWithUnit(trimmed, "inch", out numberText) || EndsWithUnit(trimmed, "in", out numberText))
+            {
+                unit = MarginUnit.Inch;
+                return true;
+            }
+            if (EndsWithUnit(trimmed, "磅", out numberText) || EndsWithUnit(trimmed, "pt", out numberText))
+            {
+                unit = MarginUnit.Point;
+                return true;
+            }
+
+            numberText = trimmed;
+            return false;
+        }
+
+        private static bool EndsWithUnit(string text, string unitToken, out string numberText)
+        {
+            numberText = text;
+            if (text.EndsWith(unitToken, StringComparison.OrdinalIgnoreCase))
+            {
+                numberText = text.Substring(0, text.Length - unitToken.Length).Trim();
+                return true;
+            }
+            return false;
+        }
+
+        private static bool ConvertMarginToPixels(string numberText, MarginUnit unit, int referenceDpi, out int pixels)
+        {
+            pixels = 0;
+            double value;
+            if (!double.TryParse(numberText, NumberStyles.Float, CultureInfo.InvariantCulture, out value) &&
+                !double.TryParse(numberText, NumberStyles.Float, CultureInfo.CurrentCulture, out value))
+            {
+                return false;
+            }
+            if (value < 0.0 || double.IsNaN(value) || double.IsInfinity(value))
+                return false;
+
+            double dpi = Math.Max(1, referenceDpi);
+            double converted;
+            switch (unit)
+            {
+                case MarginUnit.Millimetre:
+                    converted = value * dpi / 25.4;
+                    break;
+                case MarginUnit.Inch:
+                    converted = value * dpi;
+                    break;
+                case MarginUnit.Point:
+                    converted = value * dpi / 72.0;
+                    break;
+                default:
+                    converted = value;
+                    break;
+            }
+
+            if (converted > ExportOptions.MaxSafePixelDimension)
+                return false;
+
+            pixels = (int)Math.Round(converted, MidpointRounding.AwayFromZero);
+            return true;
+        }
+
+        private void PopulateMarginPresets()
+        {
+            if (editBox2 == null)
+                return;
+
+            string[] presets;
+            switch (options.MarginUnit)
+            {
+                case MarginUnit.Millimetre:
+                    presets = new[] { "0", "0.5", "1", "2", "5" };
+                    break;
+                case MarginUnit.Inch:
+                    presets = new[] { "0", "0.02", "0.04", "0.08", "0.2" };
+                    break;
+                case MarginUnit.Point:
+                    presets = new[] { "0", "2", "4", "8", "12" };
+                    break;
+                default:
+                    presets = new[] { "0", "4", "8", "12", "24" };
+                    break;
+            }
+
+            bool wasInitializing = isInitializing;
+            isInitializing = true;
+            try
+            {
+                editBox2.Items.Clear();
+                foreach (string preset in presets)
+                {
+                    var item = Factory.CreateRibbonDropDownItem();
+                    item.Label = preset;
+                    editBox2.Items.Add(item);
+                }
+            }
+            finally
+            {
+                isInitializing = wasInitializing;
+            }
+        }
+
+        private void RefreshMarginDisplay(bool showStatus)
+        {
+            if (editBox2 == null)
+                return;
+
+            int dpi = options.MarginReferenceDpi;
+            string entry = FormatMarginEntry(options.MarginPixels, dpi, options.MarginUnit);
+            string unitToken = SettingsService.FormatMarginUnit(options.MarginUnit);
+            string displayWithUnit = entry + " " + unitToken;
+            string basis = options.IsImageFormat
+                ? options.Dpi.ToString(CultureInfo.InvariantCulture) + " DPI 位图"
+                : "96 px/英寸矢量参考";
+            bool wasInitializing = isInitializing;
+            isInitializing = true;
+            try
+            {
+                // Hide unit suffix in the input box — display clean bare number only.
+                editBox2.Text = entry;
+                editBox2.SuperTip = "每侧留白：" + displayWithUnit + "（当前默认单位：" + MarginUnitLabel(options.MarginUnit) +
+                                    " " + unitToken + "，基准：" + basis +
+                                    "）。直接输入纯数字即可；也可在「偏好与帮助 -> 留白单位」切换默认单位。";
+                SyncMarginUnitMenuChecks();
+            }
+            finally
+            {
+                isInitializing = wasInitializing;
+            }
+
+            if (showStatus)
+                SetStatusBar("四周留白：" + displayWithUnit);
+        }
+
+        private static string EnsureExtension(string fileName, string dotExtension)
+        {
+            if (string.Equals(Path.GetExtension(fileName), dotExtension, StringComparison.OrdinalIgnoreCase))
+                return fileName;
+
+            return Path.ChangeExtension(fileName, dotExtension);
+        }
+
+        #endregion
     }
 }

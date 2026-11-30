@@ -1,0 +1,27 @@
+# Visual Studio & DevExpress/CodeRush caches
+.vs/
+.cr/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Build results
+[Bb]in/
+[Oo]bj/
+app.publish/
+TestResults/
+
+# NuGet
+packages/
+*.nupkg
+project.lock.json
+project.assets.json
+*.nuget.props
+*.nuget.targets
+
+# OS & Temp
+Thumbs.db
+Desktop.ini
+*.part.*
+*.tmp

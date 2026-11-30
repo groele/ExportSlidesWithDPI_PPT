@@ -1,0 +1,1012 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using ExportSlidesWithDPIDoing;
+using ExportSlidesWithDPIDoing.Models;
+using ExportSlidesWithDPIDoing.Services;
+using PdfSharp.Drawing;
+using PdfSharp.Pdf;
+using PdfSharp.Pdf.IO;
+
+namespace ExportSlidesWithDPI.Tests
+{
+    internal static class Program
+    {
+        private static int _passed;
+        private static int _failed;
+
+        private static int Main(string[] args)
+        {
+            Console.WriteLine("=== ExportSlidesWithDPI Unit & Verification Tests ===");
+            Console.WriteLine();
+
+            // 1. PageRangeParser tests
+            RunTest("PageRangeParser_All", TestPageRangeParserAll);
+            RunTest("PageRangeParser_CurrentSlideZero", TestPageRangeParserZero);
+            RunTest("PageRangeParser_CommaAndRange", TestPageRangeParserCommaAndRange);
+            RunTest("PageRangeParser_ReversedRange", TestPageRangeParserReversedRange);
+            RunTest("PageRangeParser_OutOfBounds", TestPageRangeParserOutOfBounds);
+            RunTest("PageRangeParser_InvalidInput", TestPageRangeParserInvalid);
+            RunTest("PageRangeParser_ToContiguousRanges", TestPageRangeParserToContiguousRanges);
+
+            // 2. BoundingBoxDetector tests
+            RunTest("BoundingBoxDetector_DetectBoundsAccuracy", TestBoundingBoxDetectAccuracy);
+            RunTest("BoundingBoxDetector_CropWhiteSpaceAndDpi", TestBoundingBoxCropAndDpi);
+            RunTest("BoundingBoxDetector_BlankWhiteImage", TestBoundingBoxBlankWhiteImage);
+
+            // 3. OutputFileService tests
+            RunTest("OutputFileService_UncPathSafe", TestOutputFileServiceUncPath);
+            RunTest("OutputFileService_StagingVerifyCommitAtomicOverwrite", TestOutputFileServiceStagingAndCommit);
+
+            // 4. PdfSharp vector crop MediaBox/CropBox math verification
+            RunTest("PdfSharp_VectorCropMediaBoxAndCropBox", TestPdfSharpVectorCropMath);
+
+            // 5. ExportOptions sanity check
+            RunTest("ExportOptions_MarginConversions", TestExportOptionsMarginConversions);
+            RunTest("RibbonMargin_PixelMillimetreLinking", TestRibbonMarginPixelMillimetreLinking);
+
+            // 7. New P0/P1 audit fixes verification
+            RunTest("ImageExportService_PngExact300DpiNoTruncation", TestPngExact300DpiAndTiffLzw);
+            RunTest("VectorTranscodeService_BuiltInPureCSharpSvgAndCrop", TestBuiltInSvgConversionAndViewBoxCrop);
+            RunTest("VectorTranscodeService_EpsArgsAndCodeBaseDirs", TestEpsArgumentsAndCodeBaseResolution);
+
+            // 8. v7.1 8-bit grayscale & clean local-font SVG verification
+            RunTest("ImageExportService_8BitGrayscaleDpiAndSizeReduction", Test8BitGrayscaleDpiAndSizeReduction);
+            RunTest("VectorTranscodeService_SvgUsesCleanLocalFontsNoWoffBloat", TestSvgUsesCleanLocalFontsNoWoffBloat);
+            RunTest("FluentIconRenderer_GeneratesAll7CrispArgbIcons", TestFluentIconRendererAllIcons);
+
+            // 9. v7.2.2 naming templates, overwrite policies, and per-page export report
+            RunTest("FileNameTemplateService_PresetsPaddingAndTokens", TestFileNameTemplatePresetsAndPadding);
+            RunTest("FileNameTemplateService_OverwritePolicies", TestFileNameOverwritePolicies);
+            RunTest("ExportReport_PerPageVectorAndUncroppedLogging", TestExportReportPerPageLogging);
+            RunTest("Ribbon_ScopeCropModesAndBareNumericMargin", TestRibbonScopeCropModesAndBareMargin);
+            RunTest("PageRangeParser_ZeroInsideList", TestPageRangeZeroInsideList);
+            RunTest("FileNameTemplateService_DollarAndTimestampAndClaim", TestFileNameDollarTimestampAndClaim);
+            RunTest("ExportOptions_RetargetPhysicalMargin", TestRetargetPhysicalMargin);
+            RunTest("ImageExportService_GrayscaleJpegAndDpiCap", TestGrayscaleJpegAndDpiCap);
+
+            Console.WriteLine();
+            Console.WriteLine("Summary: {0} passed, {1} failed, {2} total.", _passed, _failed, _passed + _failed);
+            return _failed == 0 ? 0 : 1;
+        }
+
+        private static void RunTest(string name, Action test)
+        {
+            try
+            {
+                test();
+                _passed++;
+                Console.WriteLine("[PASS] " + name);
+            }
+            catch (Exception ex)
+            {
+                _failed++;
+                Console.WriteLine("[FAIL] " + name + " -> " + ex.Message);
+            }
+        }
+
+        private static void AssertTrue(bool condition, string message)
+        {
+            if (!condition)
+                throw new Exception(message);
+        }
+
+        private static void AssertEqual<T>(T expected, T actual, string label)
+        {
+            if (!EqualityComparer<T>.Default.Equals(expected, actual))
+                throw new Exception(string.Format("{0}: expected <{1}>, actual <{2}>", label, expected, actual));
+        }
+
+        private static void AssertClose(double expected, double actual, double tolerance, string label)
+        {
+            if (Math.Abs(expected - actual) > tolerance)
+                throw new Exception(string.Format("{0}: expected <{1:F4}> +/- {2}, actual <{3:F4}>", label, expected, tolerance, actual));
+        }
+
+        private static void AssertSequenceEqual<T>(IList<T> expected, IList<T> actual, string label)
+        {
+            if (expected.Count != actual.Count || !expected.SequenceEqual(actual))
+            {
+                throw new Exception(string.Format(
+                    "{0}: expected [{1}], actual [{2}]",
+                    label,
+                    string.Join(", ", expected),
+                    string.Join(", ", actual)));
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 1. PageRangeParser Tests
+        // ---------------------------------------------------------------------
+
+        private static void TestPageRangeParserAll()
+        {
+            AssertTrue(PageRangeParser.Validate("all"), "Validate('all') should be true");
+            AssertTrue(PageRangeParser.Validate("  ALL  "), "Validate('  ALL  ') should be true");
+
+            List<int> parsed = PageRangeParser.Parse("all", 5, null);
+            AssertSequenceEqual(new[] { 1, 2, 3, 4, 5 }, parsed, "Parse('all', 5)");
+        }
+
+        private static void TestPageRangeParserZero()
+        {
+            AssertTrue(PageRangeParser.Validate("0"), "Validate('0') should be true");
+
+            List<int> parsed = PageRangeParser.Parse("0", 10, () => 4);
+            AssertSequenceEqual(new[] { 4 }, parsed, "Parse('0') with current slide 4");
+
+            List<int> nullCallback = PageRangeParser.Parse("0", 10, null);
+            AssertEqual(0, nullCallback.Count, "Parse('0') with null callback");
+
+            List<int> outOfRangeCurrent = PageRangeParser.Parse("0", 10, () => 42);
+            AssertEqual(0, outOfRangeCurrent.Count, "Parse('0') with out-of-range current slide");
+
+            List<int> throwingCallback = PageRangeParser.Parse("0", 10, () => { throw new InvalidOperationException("No view"); });
+            AssertEqual(0, throwingCallback.Count, "Parse('0') when callback throws");
+        }
+
+        private static void TestPageRangeParserCommaAndRange()
+        {
+            AssertTrue(PageRangeParser.Validate("1,3-5"), "Validate('1,3-5') should be true");
+            List<int> parsed = PageRangeParser.Parse("1,3-5", 10, null);
+            AssertSequenceEqual(new[] { 1, 3, 4, 5 }, parsed, "Parse('1,3-5', 10)");
+        }
+
+        private static void TestPageRangeParserReversedRange()
+        {
+            AssertTrue(PageRangeParser.Validate("5-3"), "Validate('5-3') should be true");
+            List<int> parsed = PageRangeParser.Parse("5-3", 10, null);
+            AssertSequenceEqual(new[] { 3, 4, 5 }, parsed, "Parse('5-3', 10)");
+        }
+
+        private static void TestPageRangeParserOutOfBounds()
+        {
+            AssertTrue(PageRangeParser.Validate("0,99"), "Validate('0,99') matches syntax");
+            List<int> parsed = PageRangeParser.Parse("0,99", 10, null);
+            AssertEqual(0, parsed.Count, "Parse('0,99', 10) should yield empty list");
+        }
+
+        private static void TestPageRangeParserInvalid()
+        {
+            AssertTrue(!PageRangeParser.Validate("abc"), "Validate('abc') should be false");
+            AssertTrue(!PageRangeParser.Validate(""), "Validate('') should be false");
+            AssertTrue(!PageRangeParser.Validate("1-2-3"), "Validate('1-2-3') should be false");
+
+            List<int> parsed = PageRangeParser.Parse("abc", 10, null);
+            AssertEqual(0, parsed.Count, "Parse('abc', 10) should yield empty list");
+        }
+
+        private static void TestPageRangeParserToContiguousRanges()
+        {
+            List<Tuple<int, int>> ranges = PageRangeParser.ToContiguousRanges(new List<int> { 1, 2, 3, 5, 7, 8 });
+            AssertEqual(3, ranges.Count, "Contiguous range count");
+            AssertEqual(Tuple.Create(1, 3), ranges[0], "Range[0]");
+            AssertEqual(Tuple.Create(5, 5), ranges[1], "Range[1]");
+            AssertEqual(Tuple.Create(7, 8), ranges[2], "Range[2]");
+        }
+
+        // ---------------------------------------------------------------------
+        // 2. BoundingBoxDetector Tests
+        // ---------------------------------------------------------------------
+
+        private static Bitmap CreateSyntheticBitmap(int width, int height, Rectangle? contentRect)
+        {
+            var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.White);
+                if (contentRect.HasValue)
+                {
+                    using (var brush = new SolidBrush(Color.FromArgb(255, 20, 90, 200)))
+                    {
+                        g.FillRectangle(brush, contentRect.Value);
+                    }
+                }
+            }
+            return bmp;
+        }
+
+        private static void TestBoundingBoxDetectAccuracy()
+        {
+            using (Bitmap bmp = CreateSyntheticBitmap(400, 300, new Rectangle(120, 60, 100, 80)))
+            {
+                Rectangle pixelBounds = BoundingBoxDetector.DetectPixelBounds(bmp);
+                AssertEqual(120, pixelBounds.Left, "PixelBounds.Left");
+                AssertEqual(60, pixelBounds.Top, "PixelBounds.Top");
+                AssertEqual(100, pixelBounds.Width, "PixelBounds.Width");
+                AssertEqual(80, pixelBounds.Height, "PixelBounds.Height");
+                AssertEqual(220, pixelBounds.Right, "PixelBounds.Right");
+                AssertEqual(140, pixelBounds.Bottom, "PixelBounds.Bottom");
+
+                NormalizedRect norm = BoundingBoxDetector.DetectNormalizedBounds(bmp);
+                AssertTrue(!norm.IsEmpty, "NormalizedRect should not be empty");
+                AssertClose(120.0 / 400.0, norm.Left, 1e-6, "NormalizedRect.Left");
+                AssertClose(60.0 / 300.0, norm.Top, 1e-6, "NormalizedRect.Top");
+                AssertClose(220.0 / 400.0, norm.Right, 1e-6, "NormalizedRect.Right");
+                AssertClose(140.0 / 300.0, norm.Bottom, 1e-6, "NormalizedRect.Bottom");
+            }
+        }
+
+        private static void TestBoundingBoxCropAndDpi()
+        {
+            using (Bitmap bmp = CreateSyntheticBitmap(400, 300, new Rectangle(120, 60, 100, 80)))
+            using (Bitmap cropped = BoundingBoxDetector.CropWhiteSpace(bmp, 10, 600))
+            {
+                AssertEqual(120, cropped.Width, "Cropped width (100 + 2*10)");
+                AssertEqual(100, cropped.Height, "Cropped height (80 + 2*10)");
+                AssertClose(600.0, cropped.HorizontalResolution, 0.01, "Cropped HorizontalResolution");
+                AssertClose(600.0, cropped.VerticalResolution, 0.01, "Cropped VerticalResolution");
+            }
+        }
+
+        private static void TestBoundingBoxBlankWhiteImage()
+        {
+            using (Bitmap blank = CreateSyntheticBitmap(200, 150, null))
+            {
+                Rectangle pixelBounds = BoundingBoxDetector.DetectPixelBounds(blank);
+                AssertTrue(pixelBounds.IsEmpty, "Blank image DetectPixelBounds should be empty");
+
+                NormalizedRect norm = BoundingBoxDetector.DetectNormalizedBounds(blank);
+                AssertTrue(norm.IsEmpty, "Blank image DetectNormalizedBounds should be empty");
+
+                using (Bitmap result = BoundingBoxDetector.CropWhiteSpace(blank, 10, 450))
+                {
+                    AssertEqual(200, result.Width, "Blank image width preserved");
+                    AssertEqual(150, result.Height, "Blank image height preserved");
+                    AssertClose(450.0, result.HorizontalResolution, 0.01, "Blank image HorizontalResolution");
+                    AssertClose(450.0, result.VerticalResolution, 0.01, "Blank image VerticalResolution");
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. OutputFileService Tests
+        // ---------------------------------------------------------------------
+
+        private static void TestOutputFileServiceUncPath()
+        {
+            // Must not throw ArgumentException (or any exception) on UNC paths
+            OutputFileService.CheckLocalDriveFreeSpace(@"\\nonexistent-nas\share\figs");
+        }
+
+        private static void TestOutputFileServiceStagingAndCommit()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "ExportSlidesTests_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                OutputFileService.EnsureOutputFolderIsWritable(tempDir);
+
+                string relativeStagingPath = OutputFileService.CreateStagingPath("relative.pdf");
+                AssertEqual(Path.GetFullPath("."), Path.GetDirectoryName(relativeStagingPath),
+                    "Relative output staging should resolve to the current directory");
+                bool threwOnEmptyPath = false;
+                try
+                {
+                    OutputFileService.CreateStagingPath(" ");
+                }
+                catch (ArgumentException)
+                {
+                    threwOnEmptyPath = true;
+                }
+                AssertTrue(threwOnEmptyPath, "CreateStagingPath should reject an empty output path");
+
+                string targetPath = Path.Combine(tempDir, "figure1.pdf");
+                File.WriteAllText(targetPath, "original-v1-content");
+
+                string stagingPath = OutputFileService.CreateStagingPath(targetPath);
+                AssertTrue(stagingPath != targetPath, "Staging path should differ from target path");
+                AssertEqual(tempDir, Path.GetDirectoryName(stagingPath), "Staging directory should match target directory");
+
+                // Empty/missing file must fail VerifyOutputFile
+                bool threwOnMissing = false;
+                try
+                {
+                    OutputFileService.VerifyOutputFile(stagingPath);
+                }
+                catch (IOException)
+                {
+                    threwOnMissing = true;
+                }
+                AssertTrue(threwOnMissing, "VerifyOutputFile should throw IOException when staging file does not exist");
+
+                File.WriteAllText(stagingPath, "updated-v2-atomic-content");
+                OutputFileService.VerifyOutputFile(stagingPath);
+
+                OutputFileService.CommitOutput(stagingPath, targetPath);
+
+                AssertTrue(File.Exists(targetPath), "Target file must exist after CommitOutput");
+                AssertTrue(!File.Exists(stagingPath), "Staging file must not remain after CommitOutput");
+                AssertEqual("updated-v2-atomic-content", File.ReadAllText(targetPath), "Committed file content");
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 4. PdfSharp Vector Crop /MediaBox & /CropBox Math Tests
+        // ---------------------------------------------------------------------
+
+        private static void TestPdfSharpVectorCropMath()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "ExportSlidesPdfTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string sourcePdfPath = Path.Combine(tempDir, "vector_slide.pdf");
+            string croppedPdfPath = Path.Combine(tempDir, "vector_slide_cropped.pdf");
+
+            try
+            {
+                const double slideWidthPt = 720.0;
+                const double slideHeightPt = 540.0;
+
+                // 1) Generate a real vector PDF (720x540 pt) with a vector rectangle drawn via XGraphics
+                using (var doc = new PdfDocument())
+                {
+                    PdfPage page = doc.AddPage();
+                    page.Width = XUnit.FromPoint(slideWidthPt);
+                    page.Height = XUnit.FromPoint(slideHeightPt);
+
+                    using (XGraphics gfx = XGraphics.FromPdfPage(page))
+                    {
+                        var pen = new XPen(XColors.DarkBlue, 1.5);
+                        var brush = new XSolidBrush(XColors.LightSteelBlue);
+                        // Normalized rect [Left=0.2, Top=0.2, Right=0.7, Bottom=0.7] -> (144, 108, 360, 270)
+                        gfx.DrawRectangle(pen, brush, 144.0, 108.0, 360.0, 270.0);
+                    }
+
+                    doc.Save(sourcePdfPath);
+                }
+
+                // 2) Reopen with PdfReader.Open(..., Import), rewrite MediaBox/CropBox using bottom-left PDF coordinates
+                var norm = new NormalizedRect
+                {
+                    Left = 0.2,
+                    Top = 0.2,
+                    Right = 0.7,
+                    Bottom = 0.7,
+                    IsEmpty = false
+                };
+                const double marginPt = 10.0;
+
+                double expectedWidthPt = (norm.Right - norm.Left) * slideWidthPt + 2.0 * marginPt;   // 360 + 20 = 380
+                double expectedHeightPt = (norm.Bottom - norm.Top) * slideHeightPt + 2.0 * marginPt; // 270 + 20 = 290
+
+                using (PdfDocument srcDoc = PdfReader.Open(sourcePdfPath, PdfDocumentOpenMode.Import))
+                using (var outDoc = new PdfDocument())
+                {
+                    PdfPage imported = outDoc.AddPage(srcDoc.Pages[0]);
+                    double pageW = imported.Width.Point;
+                    double pageH = imported.Height.Point;
+
+                    // Top-left normalized coordinates -> bottom-left PDF user-space coordinates
+                    double llx = Math.Max(0.0, norm.Left * pageW - marginPt);
+                    double urx = Math.Min(pageW, norm.Right * pageW + marginPt);
+                    double lly = Math.Max(0.0, (1.0 - norm.Bottom) * pageH - marginPt);
+                    double ury = Math.Min(pageH, (1.0 - norm.Top) * pageH + marginPt);
+
+                    var cropRect = new PdfRectangle(new XPoint(llx, lly), new XPoint(urx, ury));
+                    imported.MediaBox = cropRect;
+                    imported.CropBox = cropRect;
+
+                    outDoc.Save(croppedPdfPath);
+                }
+
+                // 3) Reopen cropped PDF and verify Width/Height and MediaBox/CropBox within 0.5 pt
+                using (PdfDocument reopened = PdfReader.Open(croppedPdfPath, PdfDocumentOpenMode.Import))
+                {
+                    AssertEqual(1, reopened.PageCount, "Cropped PDF page count");
+                    PdfPage page = reopened.Pages[0];
+
+                    AssertClose(expectedWidthPt, page.Width.Point, 0.5, "Cropped page.Width.Point");
+                    AssertClose(expectedHeightPt, page.Height.Point, 0.5, "Cropped page.Height.Point");
+                    AssertClose(expectedWidthPt, page.MediaBox.Width, 0.5, "Cropped MediaBox.Width");
+                    AssertClose(expectedHeightPt, page.MediaBox.Height, 0.5, "Cropped MediaBox.Height");
+                    AssertClose(expectedWidthPt, page.CropBox.Width, 0.5, "Cropped CropBox.Width");
+                    AssertClose(expectedHeightPt, page.CropBox.Height, 0.5, "Cropped CropBox.Height");
+                    AssertClose(134.0, page.CropBox.X1, 0.5, "Cropped CropBox.X1 (llx)");
+                    AssertClose(152.0, page.CropBox.Y1, 0.5, "Cropped CropBox.Y1 (lly)");
+                    AssertClose(514.0, page.CropBox.X2, 0.5, "Cropped CropBox.X2 (urx)");
+                    AssertClose(442.0, page.CropBox.Y2, 0.5, "Cropped CropBox.Y2 (ury)");
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 5. ExportOptions Sanity Check
+        // ---------------------------------------------------------------------
+
+        private static void TestExportOptionsMarginConversions()
+        {
+            var opts = new ExportOptions
+            {
+                MarginPixels = 12,
+                Format = "pdf"
+            };
+
+            AssertClose(9.0, opts.MarginPoints, 1e-4, "Vector margin at 96 px/in");
+            AssertEqual(38, opts.GetMarginPixels(300), "Vector margin scaled to 300 DPI");
+            AssertEqual(75, opts.GetMarginPixels(600), "Vector margin scaled to 600 DPI");
+            AssertTrue(opts.IsVectorFormat, "pdf should be vector format");
+            AssertTrue(!opts.IsImageFormat, "pdf should not be image format");
+
+            opts.Format = "emf";
+            AssertTrue(opts.IsVectorFormat, "emf should be vector format");
+
+            opts.Format = "png";
+            opts.Dpi = 300;
+            AssertEqual(12, opts.GetMarginPixels(300), "PNG margin at 300 DPI");
+            AssertClose(1.016, opts.MarginMm, 1e-4, "Physical PNG margin at 300 DPI");
+            opts.Dpi = 600;
+            AssertEqual(12, opts.GetMarginPixels(600), "PNG margin at 600 DPI");
+            AssertClose(0.508, opts.MarginMm, 1e-4, "Physical PNG margin at 600 DPI");
+        }
+
+        private static void TestRibbonMarginPixelMillimetreLinking()
+        {
+            int pixels;
+            AssertTrue(Ribbon1.TryParseMarginValue("1 mm", 300, out pixels), "Parse 1 mm at 300 DPI");
+            AssertEqual(12, pixels, "1 mm converted to pixels at 300 DPI");
+
+            int unitPixels;
+            AssertTrue(Ribbon1.TryParseMarginValue("1.02", 300, MarginUnit.Millimetre, out unitPixels), "Bare millimetres use the selected unit");
+            AssertEqual(12, unitPixels, "1.02 mm at 300 DPI is 12 px");
+            AssertTrue(Ribbon1.TryParseMarginValue("0.04", 300, MarginUnit.Inch, out unitPixels), "Bare inches use the selected unit");
+            AssertEqual(12, unitPixels, "0.04 in at 300 DPI is 12 px");
+            AssertEqual("1.02", Ribbon1.FormatMarginEntry(12, 300, MarginUnit.Millimetre), "Entry shows only the selected unit");
+        }
+
+        // ---------------------------------------------------------------------
+        // 7. Audit Fixes Verification (PNG pHYs >= 300 DPI, Pure C# SVG, EPS CLI)
+        // ---------------------------------------------------------------------
+
+        private static void TestPngExact300DpiAndTiffLzw()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "ExportSlidesDpiTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string pngPath = Path.Combine(tempDir, "fig_300.png");
+            string tifPath = Path.Combine(tempDir, "fig_600.tif");
+
+            try
+            {
+                using (Bitmap bmp = CreateSyntheticBitmap(600, 400, new Rectangle(50, 50, 200, 100)))
+                {
+                    ImageExportService.SaveBitmapWithDpi(bmp, pngPath, "png", 300);
+                    ImageExportService.SaveBitmapWithDpi(bmp, tifPath, "tif", 600);
+                }
+
+                using (Image png = Image.FromFile(pngPath))
+                {
+                    // Naive integer truncation (int)dpi must be >= 300 (never 299!)
+                    AssertTrue((int)png.HorizontalResolution >= 300, "PNG integer-truncated HorizontalResolution must be >= 300, got " + png.HorizontalResolution);
+                    AssertTrue((int)png.VerticalResolution >= 300, "PNG integer-truncated VerticalResolution must be >= 300, got " + png.VerticalResolution);
+                    AssertClose(300.0, png.HorizontalResolution, 0.2, "PNG HorizontalResolution ~300");
+                }
+
+                using (Image tif = Image.FromFile(tifPath))
+                {
+                    AssertClose(600.0, tif.HorizontalResolution, 0.1, "TIFF HorizontalResolution");
+                    AssertClose(600.0, tif.VerticalResolution, 0.1, "TIFF VerticalResolution");
+                }
+
+                // Uncompressed 600x400x4 = 960,000 bytes; LZW synthetic solid rect must be well under 50 KB
+                long tifSize = new FileInfo(tifPath).Length;
+                AssertTrue(tifSize > 0 && tifSize < 50000, "TIFF LZW size should be < 50 KB, got " + tifSize);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void TestBuiltInSvgConversionAndViewBoxCrop()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "ExportSlidesSvgTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string pdfPath = Path.Combine(tempDir, "source.pdf");
+            string svgUncroppedPath = Path.Combine(tempDir, "out_uncropped.svg");
+            string svgCroppedPath = Path.Combine(tempDir, "out_cropped.svg");
+
+            try
+            {
+                using (var doc = new PdfDocument())
+                {
+                    PdfPage page = doc.AddPage();
+                    page.Width = XUnit.FromPoint(720.0);
+                    page.Height = XUnit.FromPoint(540.0);
+                    using (XGraphics gfx = XGraphics.FromPdfPage(page))
+                    {
+                        gfx.DrawRectangle(new XPen(XColors.Crimson, 2.0), new XSolidBrush(XColors.Gold), 144.0, 108.0, 360.0, 270.0);
+                    }
+                    doc.Save(pdfPath);
+                }
+
+                VectorTranscodeService.ConvertPdfToSvgBuiltIn(pdfPath, svgUncroppedPath, NormalizedRect.Empty, 0.0, false);
+                string uncroppedSvg = File.ReadAllText(svgUncroppedPath);
+                AssertTrue(uncroppedSvg.Contains("<svg"), "Uncropped SVG must contain <svg");
+                AssertTrue(uncroppedSvg.Contains("720"), "Uncropped SVG must preserve 720pt width");
+
+                var bounds = new NormalizedRect { Left = 0.2, Top = 0.2, Right = 0.7, Bottom = 0.7, IsEmpty = false };
+                VectorTranscodeService.ConvertPdfToSvgBuiltIn(pdfPath, svgCroppedPath, bounds, 10.0, true);
+                string croppedSvg = File.ReadAllText(svgCroppedPath);
+                AssertTrue(croppedSvg.Contains("viewBox=\"134 98 380 290\""), "Cropped SVG viewBox mismatch: " + croppedSvg.Substring(0, Math.Min(250, croppedSvg.Length)));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void TestEpsArgumentsAndCodeBaseResolution()
+        {
+            string popplerArgs = VectorTranscodeService.BuildEpsArguments(@"C:\tools\pdftocairo.exe", "in.pdf", "out.eps", false, false);
+            AssertTrue(popplerArgs.Contains("-eps -f 1 -l 1"), "Poppler EPS args must include -eps -f 1 -l 1: " + popplerArgs);
+
+            string gsArgs = VectorTranscodeService.BuildEpsArguments(@"C:\Program Files\gs\gs10.04.0\bin\gswin64c.exe", "in.pdf", "out.eps", true, true);
+            AssertTrue(gsArgs.Contains("-sDEVICE=eps2write") && gsArgs.Contains("-dNoOutputFonts"), "Ghostscript EPS args mismatch: " + gsArgs);
+
+            string inkscapeArgs = VectorTranscodeService.BuildEpsArguments(@"C:\Program Files\Inkscape\bin\inkscape.exe", "in.pdf", "out.eps", true, true);
+            AssertTrue(inkscapeArgs.Contains("--pdf-page=1") && inkscapeArgs.Contains("--export-text-to-path"), "Inkscape EPS args mismatch: " + inkscapeArgs);
+            AssertTrue(!inkscapeArgs.Contains("--export-area-drawing"), "Inkscape must not substitute a different crop rectangle");
+
+            var cropBounds = new NormalizedRect { Left = 0.25, Top = 0.25, Right = 0.75, Bottom = 0.75, IsEmpty = false };
+            string croppedPoppler = VectorTranscodeService.BuildEpsArguments(
+                @"C:\tools\pdftocairo.exe",
+                "in.pdf",
+                "out.eps",
+                false,
+                true,
+                cropBounds,
+                0,
+                720,
+                540);
+            AssertTrue(croppedPoppler.Contains("-r 72"), "pdftocairo crop must use 72 DPI: " + croppedPoppler);
+            AssertTrue(croppedPoppler.Contains("-x 180") && croppedPoppler.Contains("-y 135"), "pdftocairo crop origin mismatch: " + croppedPoppler);
+            AssertTrue(croppedPoppler.Contains("-W 360") && croppedPoppler.Contains("-H 270"), "pdftocairo crop size mismatch: " + croppedPoppler);
+
+            IList<string> dirs = VectorTranscodeService.GetCandidateAddInDirectories();
+            AssertTrue(dirs != null && dirs.Count >= 1, "GetCandidateAddInDirectories must return at least 1 directory");
+        }
+
+        // ---------------------------------------------------------------------
+        // 8. v7.1 8-Bit Grayscale & Clean Local-Font SVG Verification
+        // ---------------------------------------------------------------------
+
+        private static Bitmap CreateRichColorBitmap(int width, int height)
+        {
+            var bmp = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            var rect = new Rectangle(0, 0, width, height);
+            BitmapData data = bmp.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = Math.Abs(data.Stride);
+                byte[] row = new byte[stride];
+                for (int y = 0; y < height; y++)
+                {
+                    for (int x = 0; x < width; x++)
+                    {
+                        int o = x * 4;
+                        row[o] = (byte)((x * 73 + y * 29 + 160) & 0xFF);     // B
+                        row[o + 1] = (byte)((x * 17 + y * 53 + 80) & 0xFF);  // G
+                        row[o + 2] = (byte)((x * 37 + y * 13) & 0xFF);       // R
+                        row[o + 3] = 255;                                    // A
+                    }
+                    IntPtr rowPtr = new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride);
+                    System.Runtime.InteropServices.Marshal.Copy(row, 0, rowPtr, stride);
+                }
+            }
+            finally
+            {
+                bmp.UnlockBits(data);
+            }
+            return bmp;
+        }
+
+        private static void Test8BitGrayscaleDpiAndSizeReduction()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "ExportSlidesGrayTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+
+            string colorTifPath = Path.Combine(tempDir, "color_600.tif");
+            string grayTifPath = Path.Combine(tempDir, "gray_600.tif");
+            string colorPngPath = Path.Combine(tempDir, "color_300.png");
+            string grayPngPath = Path.Combine(tempDir, "gray_300.png");
+
+            try
+            {
+                using (Bitmap colorBmp = CreateRichColorBitmap(600, 400))
+                {
+                    ImageExportService.SaveBitmapWithDpi(colorBmp, colorTifPath, "tif", 600, false);
+                    ImageExportService.SaveBitmapWithDpi(colorBmp, grayTifPath, "tif", 600, true);
+                    ImageExportService.SaveBitmapWithDpi(colorBmp, colorPngPath, "png", 300, false);
+                    ImageExportService.SaveBitmapWithDpi(colorBmp, grayPngPath, "png", 300, true);
+                }
+
+                using (Image grayTif = Image.FromFile(grayTifPath))
+                {
+                    AssertEqual(PixelFormat.Format8bppIndexed, grayTif.PixelFormat, "Grayscale TIFF PixelFormat");
+                    AssertClose(600.0, grayTif.HorizontalResolution, 0.1, "Grayscale TIFF HorizontalResolution");
+                    AssertClose(600.0, grayTif.VerticalResolution, 0.1, "Grayscale TIFF VerticalResolution");
+                }
+
+                using (Image grayPng = Image.FromFile(grayPngPath))
+                {
+                    AssertTrue((int)grayPng.HorizontalResolution >= 300,
+                        "Grayscale PNG integer-truncated HorizontalResolution must be >= 300, got " + grayPng.HorizontalResolution);
+                    AssertTrue((int)grayPng.VerticalResolution >= 300,
+                        "Grayscale PNG integer-truncated VerticalResolution must be >= 300, got " + grayPng.VerticalResolution);
+                    AssertClose(300.0, grayPng.HorizontalResolution, 0.2, "Grayscale PNG HorizontalResolution ~300");
+                }
+
+                long colorTifSize = new FileInfo(colorTifPath).Length;
+                long grayTifSize = new FileInfo(grayTifPath).Length;
+                AssertTrue(grayTifSize > 0 && grayTifSize < colorTifSize,
+                    string.Format("8-bit grayscale TIFF ({0} B) should be smaller than color TIFF ({1} B)", grayTifSize, colorTifSize));
+
+                long colorPngSize = new FileInfo(colorPngPath).Length;
+                long grayPngSize = new FileInfo(grayPngPath).Length;
+                AssertTrue(grayPngSize > 0 && grayPngSize < colorPngSize,
+                    string.Format("8-bit grayscale PNG ({0} B) should be smaller than color PNG ({1} B)", grayPngSize, colorPngSize));
+
+                // Verify ITU-R BT.601 integer luminance conversion on pure Red (255,0,0) and pure White (255,255,255)
+                using (var redBmp = new Bitmap(8, 8, PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(redBmp))
+                    {
+                        g.Clear(Color.FromArgb(255, 255, 0, 0));
+                    }
+                    using (Bitmap grayRed = ImageExportService.ConvertTo8BppGrayscale(redBmp, 300))
+                    {
+                        AssertEqual(PixelFormat.Format8bppIndexed, grayRed.PixelFormat, "ConvertTo8BppGrayscale(Red) PixelFormat");
+                        Color redLum = grayRed.GetPixel(4, 4);
+                        AssertClose(76.0, redLum.R, 1.5, "Pure Red (255,0,0) BT.601 luminance (~76)");
+                        AssertEqual(redLum.R, redLum.G, "Pure Red grayscale R==G");
+                        AssertEqual(redLum.R, redLum.B, "Pure Red grayscale R==B");
+                    }
+                }
+
+                using (var whiteBmp = new Bitmap(8, 8, PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(whiteBmp))
+                    {
+                        g.Clear(Color.FromArgb(255, 255, 255, 255));
+                    }
+                    using (Bitmap grayWhite = ImageExportService.ConvertTo8BppGrayscale(whiteBmp, 300))
+                    {
+                        Color whiteLum = grayWhite.GetPixel(4, 4);
+                        AssertEqual((byte)255, whiteLum.R, "Pure White (255,255,255) BT.601 luminance");
+                        AssertEqual((byte)255, whiteLum.G, "Pure White grayscale G");
+                        AssertEqual((byte)255, whiteLum.B, "Pure White grayscale B");
+                    }
+                }
+
+                using (var alphaBmp = new Bitmap(8, 8, PixelFormat.Format32bppArgb))
+                {
+                    alphaBmp.SetPixel(1, 1, Color.FromArgb(0, 255, 0, 0));
+                    alphaBmp.SetPixel(2, 2, Color.FromArgb(128, 0, 0, 0));
+                    using (Bitmap grayAlpha = ImageExportService.ConvertTo8BppGrayscale(alphaBmp, 300))
+                    {
+                        AssertEqual((byte)255, grayAlpha.GetPixel(1, 1).R,
+                            "Transparent pixels must flatten over white");
+                        AssertClose(127.0, grayAlpha.GetPixel(2, 2).R, 1.0,
+                            "Half-transparent black must flatten over white");
+                    }
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void TestSvgUsesCleanLocalFontsNoWoffBloat()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "ExportSlidesSvgFontTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string pdfPath = Path.Combine(tempDir, "text_slide.pdf");
+            string svgPath = Path.Combine(tempDir, "text_slide.svg");
+
+            try
+            {
+                using (var doc = new PdfDocument())
+                {
+                    PdfPage page = doc.AddPage();
+                    page.Width = XUnit.FromPoint(720.0);
+                    page.Height = XUnit.FromPoint(540.0);
+                    using (XGraphics gfx = XGraphics.FromPdfPage(page))
+                    {
+                        var font = new XFont("Arial", 12);
+                        gfx.DrawString("Figure 1a: Scale bar 10 um", font, XBrushes.Black, new XPoint(100.0, 120.0));
+                    }
+                    doc.Save(pdfPath);
+                }
+
+                VectorTranscodeService.ConvertPdfToSvgBuiltIn(pdfPath, svgPath, NormalizedRect.Empty, 0.0, false);
+                AssertTrue(File.Exists(svgPath), "Generated SVG file must exist");
+
+                string svgContent = File.ReadAllText(svgPath);
+                AssertTrue(svgContent.Contains("<svg"), "SVG output must contain <svg root element");
+                AssertTrue(svgContent.Contains("Arial"), "SVG output must contain clean local font 'Arial'");
+                AssertTrue(svgContent.IndexOf("data:font/woff", StringComparison.OrdinalIgnoreCase) < 0 &&
+                           svgContent.IndexOf("data:application/font-woff", StringComparison.OrdinalIgnoreCase) < 0,
+                    "SVG output must NOT embed data:font/woff base64 bloat");
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void TestFluentIconRendererAllIcons()
+        {
+            using (Bitmap b1 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateExportIcon())
+            using (Bitmap b2 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateSaveAsIcon())
+            using (Bitmap b3 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateFolderIcon())
+            using (Bitmap b4 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateInspectRulerIcon())
+            using (Bitmap b5 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateOpenFolderIcon())
+            using (Bitmap b6 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateGuideIcon())
+            using (Bitmap b7 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateAboutIcon())
+            {
+                AssertEqual(64, b1.Width, "ExportIcon width");
+                AssertEqual(64, b1.Height, "ExportIcon height");
+                AssertEqual(64, b2.Width, "SaveAsIcon width");
+                AssertEqual(64, b3.Width, "FolderIcon width");
+                AssertEqual(64, b4.Width, "InspectRulerIcon width");
+                AssertEqual(32, b5.Width, "OpenFolderIcon width");
+                AssertEqual(32, b6.Width, "GuideIcon width");
+                AssertEqual(32, b7.Width, "AboutIcon width");
+                AssertEqual(PixelFormat.Format32bppArgb, b1.PixelFormat, "ExportIcon pixel format");
+            }
+        }
+
+        private static void TestFileNameTemplatePresetsAndPadding()
+        {
+            var opts = new ExportOptions
+            {
+                Format = "png",
+                Dpi = 600,
+                FileNameTemplate = "{文稿名}_{页码}_{格式}",
+                PageNumberPadding = 3,
+                ExportSelectionOnly = false,
+                AppendTimestamp = false
+            };
+
+            string name1 = FileNameTemplateService.BuildFileName(opts, "My Paper.pptx", 2, 1, ".png", "20261130120000000");
+            AssertEqual("My_Paper_002_png.png", name1, "Zero-padded deck_page_format template");
+
+            opts.FileNameTemplate = "Figure_{页码}";
+            opts.PageNumberPadding = 2;
+            opts.ExportSelectionOnly = true;
+            string name2 = FileNameTemplateService.BuildFileName(opts, "Deck.pptx", 5, 1, ".pdf", "20261130120000000");
+            AssertEqual("Figure_05_Selection.pdf", name2, "Figure template with selection suffix");
+
+            opts.FileNameTemplate = "Graphical_Abstract";
+            opts.ExportSelectionOnly = false;
+            string name3 = FileNameTemplateService.BuildFileName(opts, "Deck.pptx", 1, 1, ".tif", "20261130120000000");
+            AssertEqual("Graphical_Abstract.tif", name3, "Graphical_Abstract preset");
+
+            opts.FileNameTemplate = ExportOptions.DefaultFileNameTemplate;
+            opts.PageNumberPadding = 1;
+            opts.Format = "pdf";
+            string mergedName = FileNameTemplateService.BuildFileName(opts, "Demo.pptx", null, 1, ".pdf", "20261130120000000");
+            AssertEqual("Demo.pdf", mergedName, "Default template merged PDF name");
+        }
+
+        private static void TestFileNameOverwritePolicies()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "ExportSlidesNamingTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string target = Path.Combine(tempDir, "Figure_01.pdf");
+                File.WriteAllText(target, "existing");
+
+                bool skip;
+                string overwritePath = FileNameTemplateService.ResolveTargetPath(target, FileOverwritePolicy.Overwrite, out skip);
+                AssertTrue(!skip, "Overwrite policy must not skip");
+                AssertEqual(target, overwritePath, "Overwrite policy keeps target path");
+
+                string skipPath = FileNameTemplateService.ResolveTargetPath(target, FileOverwritePolicy.Skip, out skip);
+                AssertTrue(skip, "Skip policy must skip existing file");
+                AssertEqual(target, skipPath, "Skip policy returns original path");
+
+                string rename1 = FileNameTemplateService.ResolveTargetPath(target, FileOverwritePolicy.AutoRename, out skip);
+                AssertTrue(!skip, "AutoRename policy must not skip");
+                AssertEqual(Path.Combine(tempDir, "Figure_01_1.pdf"), rename1, "AutoRename first suffix");
+
+                File.WriteAllText(rename1, "existing_1");
+                string rename2 = FileNameTemplateService.ResolveTargetPath(target, FileOverwritePolicy.AutoRename, out skip);
+                AssertEqual(Path.Combine(tempDir, "Figure_01_2.pdf"), rename2, "AutoRename second suffix");
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void TestExportReportPerPageLogging()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "ExportSlidesReportTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var report = new ExportReport
+                {
+                    OutputFolder = tempDir,
+                    Format = "pdf"
+                };
+                report.Records.Add(new ExportPageRecord
+                {
+                    SlideNumber = 1,
+                    OutputPath = Path.Combine(tempDir, "Fig_1.pdf"),
+                    Format = "pdf",
+                    Status = ExportPageStatus.SuccessVector,
+                    ModeDescription = "真矢量 PDF"
+                });
+                report.Records.Add(new ExportPageRecord
+                {
+                    SlideNumber = 2,
+                    OutputPath = Path.Combine(tempDir, "Fig_2.pdf"),
+                    Format = "pdf",
+                    Status = ExportPageStatus.SuccessVectorUncropped,
+                    ModeDescription = "真矢量 PDF（未裁切）",
+                    Detail = "裁切失败，已保留 PowerPoint 原生矢量，没有改成位图。"
+                });
+
+                AssertTrue(report.HasUncroppedVector, "Report must flag uncropped vector pages");
+                AssertTrue(!report.HasFailures, "Report must not flag failures");
+
+                string reportPath = report.SaveToFolder(tempDir);
+                AssertTrue(File.Exists(reportPath), "Saved report file must exist");
+                string content = File.ReadAllText(reportPath);
+                AssertTrue(content.Contains("[第 1 页] 真矢量 PDF"), "Report must record page 1 vector status");
+                AssertTrue(content.Contains("[第 2 页] 真矢量 PDF（未裁切）"), "Report must record page 2 uncropped vector");
+                AssertTrue(content.Contains("没有改成位图"), "Report must record why cropping was skipped");
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void TestRibbonScopeCropModesAndBareMargin()
+        {
+            bool selOnly;
+            AssertTrue(Ribbon1.TryParseScopeMode("按页码范围", out selOnly) && !selOnly, "Scope mode page range");
+            AssertTrue(Ribbon1.TryParseScopeMode("仅选中图形", out selOnly) && selOnly, "Scope mode selection only");
+            AssertTrue(!Ribbon1.TryParseScopeMode("invalid", out selOnly), "Reject invalid scope mode");
+            AssertEqual("按页码范围", Ribbon1.FormatScopeMode(false), "FormatScopeMode(false)");
+            AssertEqual("仅选中图形", Ribbon1.FormatScopeMode(true), "FormatScopeMode(true)");
+
+            bool crop;
+            AssertTrue(Ribbon1.TryParseCropMode("自动裁白边", out crop) && crop, "Crop mode auto");
+            AssertTrue(Ribbon1.TryParseCropMode("保留原白边", out crop) && !crop, "Crop mode keep");
+            AssertTrue(!Ribbon1.TryParseCropMode("invalid", out crop), "Reject invalid crop mode");
+            AssertEqual("自动裁白边", Ribbon1.FormatCropMode(true), "FormatCropMode(true)");
+            AssertEqual("保留原白边", Ribbon1.FormatCropMode(false), "FormatCropMode(false)");
+
+            int px;
+            AssertTrue(Ribbon1.TryParseMarginValue("12", 300, MarginUnit.Pixel, out px) && px == 12, "Bare number '12' parses cleanly as 12 px");
+            AssertEqual("12", Ribbon1.FormatMarginEntry(12, 300, MarginUnit.Pixel), "Displayed margin entry hides unit suffix");
+        }
+
+        private static void TestPageRangeZeroInsideList()
+        {
+            List<string> omitted;
+            List<int> parsed = PageRangeParser.Parse("0,2", 10, () => 4, out omitted);
+            AssertSequenceEqual(new[] { 2, 4 }, parsed, "Parse('0,2') includes the current slide");
+            AssertEqual(0, omitted.Count, "In-range current slide is not omitted");
+
+            List<int> dropped = PageRangeParser.Parse("1,99", 10, () => 1, out omitted);
+            AssertSequenceEqual(new[] { 1 }, dropped, "Out-of-range page is dropped");
+            AssertEqual(1, omitted.Count, "Out-of-range token is reported");
+            AssertEqual("99", omitted[0], "Omitted token is 99");
+        }
+
+        private static void TestFileNameDollarTimestampAndClaim()
+        {
+            var opts = new ExportOptions
+            {
+                Format = "png",
+                Dpi = 300,
+                FileNameTemplate = "{文稿名}",
+                AppendTimestamp = false,
+                PageNumberPadding = 1
+            };
+            string dollarName = FileNameTemplateService.BuildFileName(opts, "Fig$&Final.pptx", 1, 1, ".png", "20260101120000123");
+            AssertEqual("Fig$&Final.png", dollarName, "Dollar signs in the deck name stay literal");
+
+            opts.FileNameTemplate = "{文稿名}_{时间}";
+            opts.AppendTimestamp = true;
+            string stamped = FileNameTemplateService.BuildFileName(opts, "Deck.pptx", 1, 1, ".png", "20260101120000123");
+            AssertTrue(stamped.Contains("120000"), "Time token is still expanded");
+            AssertTrue(stamped.Contains("20260101120000123"), "Timestamp checkbox still appends when only {时间} is present");
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "ExportSlidesClaim_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string desired = Path.Combine(tempDir, "Graphical_Abstract.tif");
+                var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                bool skip;
+                string first = FileNameTemplateService.ResolveTargetPath(desired, FileOverwritePolicy.Overwrite, claimed, out skip);
+                string second = FileNameTemplateService.ResolveTargetPath(desired, FileOverwritePolicy.Overwrite, claimed, out skip);
+                AssertEqual(desired, first, "First same-run path keeps the requested name");
+                AssertTrue(!skip, "Claimed collision is renamed, not skipped");
+                AssertTrue(!string.Equals(first, second, StringComparison.OrdinalIgnoreCase), "Second slide must not reuse the claimed path");
+                AssertTrue(second.IndexOf("_1", StringComparison.OrdinalIgnoreCase) >= 0, "Collision uses a numeric suffix");
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void TestRetargetPhysicalMargin()
+        {
+            var opts = new ExportOptions
+            {
+                Format = "png",
+                Dpi = 300,
+                MarginUnit = MarginUnit.Millimetre,
+                MarginPixels = 12
+            };
+            opts.Dpi = 600;
+            opts.RetargetMarginPixels(300);
+            AssertEqual(24, opts.MarginPixels, "Millimetre margin keeps its physical size when DPI doubles");
+
+            opts.Format = "pdf";
+            opts.RetargetMarginPixels(600);
+            AssertEqual(4, opts.MarginPixels, "Same physical margin retargets to the 96 DPI vector reference");
+        }
+
+        private static void TestGrayscaleJpegAndDpiCap()
+        {
+            AssertEqual(614, ImageExportService.MaxDpiForSlide(960f, 540f), "16:9 slide max DPI under the 8192 px cap");
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "ExportSlidesJpeg_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string jpegPath = Path.Combine(tempDir, "gray.jpg");
+                using (Bitmap source = new Bitmap(32, 24, PixelFormat.Format32bppArgb))
+                {
+                    for (int y = 0; y < source.Height; y++)
+                    {
+                        for (int x = 0; x < source.Width; x++)
+                            source.SetPixel(x, y, Color.FromArgb(255, 40, 80, 160));
+                    }
+                    ImageExportService.SaveBitmapWithDpi(source, jpegPath, "jpg", 300, true);
+                }
+
+                AssertTrue(new FileInfo(jpegPath).Length > 0, "Grayscale JPEG must be written");
+                using (Image saved = Image.FromFile(jpegPath))
+                {
+                    AssertEqual(32, saved.Width, "JPEG width");
+                    AssertEqual(24, saved.Height, "JPEG height");
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+    }
+}
