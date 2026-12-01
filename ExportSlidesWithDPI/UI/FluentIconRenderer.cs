@@ -599,6 +599,393 @@ namespace ExportSlidesWithDPIDoing.UI
             }
         }
 
+        /// <summary>
+        /// 64x64: Clean Fluent #2B579A circular help icon for the large Help menu button.
+        /// </summary>
+        public static Bitmap CreateHelpLargeIcon()
+        {
+            Bitmap bmp = CreateCanvas(64);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                {
+                    RectangleF shadowRect = new RectangleF(10.5f, 12.0f, 44.0f, 44.0f);
+                    using (SolidBrush shadowBrush = new SolidBrush(Color.FromArgb(18, 0, 0, 0)))
+                    {
+                        g.FillEllipse(shadowBrush, shadowRect);
+                    }
+
+                    RectangleF circleRect = new RectangleF(9.5f, 10.0f, 44.0f, 44.0f);
+                    using (SolidBrush fillBrush = new SolidBrush(OfficeBlueSoftFill))
+                    {
+                        g.FillEllipse(fillBrush, circleRect);
+                    }
+
+                    using (Pen ringPen = CreateRoundedPen(OfficeBlue, 2.6f))
+                    {
+                        g.DrawEllipse(ringPen, circleRect);
+                    }
+
+                    using (Pen qPen = CreateRoundedPen(OfficeBlue, 3.0f))
+                    {
+                        g.DrawArc(qPen, 24.5f, 20.0f, 14.0f, 12.5f, 195f, 235f);
+                        g.DrawLine(qPen, 31.5f, 32.5f, 31.5f, 37.2f);
+                    }
+
+                    using (SolidBrush dotBrush = new SolidBrush(OfficeBlue))
+                    {
+                        g.FillEllipse(dotBrush, 29.5f, 41.5f, 4.0f, 4.0f);
+                    }
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 32x32: Clean eye/preview icon (replaces misleading printer preview icon).
+        /// </summary>
+        public static Bitmap CreatePreviewIcon()
+        {
+            Bitmap bmp = CreateCanvas(32);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                {
+                    using (GraphicsPath eyePath = new GraphicsPath())
+                    {
+                        eyePath.AddBezier(3.5f, 16.0f, 9.0f, 7.5f, 23.0f, 7.5f, 28.5f, 16.0f);
+                        eyePath.AddBezier(28.5f, 16.0f, 23.0f, 24.5f, 9.0f, 24.5f, 3.5f, 16.0f);
+                        eyePath.CloseFigure();
+
+                        using (SolidBrush fill = new SolidBrush(OfficeBlueSoftFill))
+                        using (Pen stroke = CreateRoundedPen(NeutralSlate, 2.0f))
+                        {
+                            g.FillPath(fill, eyePath);
+                            g.DrawPath(stroke, eyePath);
+                        }
+                    }
+
+                    using (SolidBrush iris = new SolidBrush(OfficeBlue))
+                    {
+                        g.FillEllipse(iris, 12.0f, 12.0f, 8.0f, 8.0f);
+                    }
+                    using (SolidBrush pupil = new SolidBrush(Color.White))
+                    {
+                        g.FillEllipse(pupil, 14.2f, 13.8f, 2.4f, 2.4f);
+                    }
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 32x32: Clean recent/locate history clock icon.
+        /// </summary>
+        public static Bitmap CreateLocateIcon()
+        {
+            Bitmap bmp = CreateCanvas(32);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                {
+                    RectangleF circleRect = new RectangleF(4.5f, 4.5f, 23.0f, 23.0f);
+                    using (SolidBrush fill = new SolidBrush(SoftNeutralFill))
+                    using (Pen ring = CreateRoundedPen(NeutralSlate, 2.0f))
+                    {
+                        g.FillEllipse(fill, circleRect);
+                        g.DrawEllipse(ring, circleRect);
+                    }
+                    using (Pen hand = CreateRoundedPen(OfficeBlue, 2.1f))
+                    {
+                        g.DrawLine(hand, 16.0f, 9.5f, 16.0f, 16.2f);
+                        g.DrawLine(hand, 16.0f, 16.2f, 20.8f, 19.2f);
+                    }
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 32x32: Clean document naming template icon.
+        /// </summary>
+        public static Bitmap CreateNamingIcon()
+        {
+            Bitmap bmp = CreateCanvas(32);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                {
+                    RectangleF rect = new RectangleF(5.5f, 4.0f, 21.0f, 24.0f);
+                    using (GraphicsPath path = CreateRoundedRect(rect, 3.0f))
+                    using (SolidBrush fill = new SolidBrush(Color.White))
+                    using (Pen border = CreateRoundedPen(NeutralSlate, 1.9f))
+                    {
+                        g.FillPath(fill, path);
+                        g.DrawPath(border, path);
+                    }
+                    using (Pen accent = CreateRoundedPen(OfficeBlue, 2.0f))
+                    using (Pen line = CreateRoundedPen(SubtleLine, 1.9f))
+                    {
+                        g.DrawLine(accent, 9.5f, 10.5f, 22.5f, 10.5f);
+                        g.DrawLine(line, 9.5f, 16.0f, 20.0f, 16.0f);
+                        g.DrawLine(line, 9.5f, 21.5f, 17.0f, 21.5f);
+                    }
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 32x32: Clean ruler unit icon for margin unit menu.
+        /// </summary>
+        public static Bitmap CreateMarginUnitIcon()
+        {
+            Bitmap bmp = CreateCanvas(32);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                {
+                    RectangleF rect = new RectangleF(3.5f, 9.5f, 25.0f, 13.0f);
+                    using (GraphicsPath path = CreateRoundedRect(rect, 2.4f))
+                    using (SolidBrush fill = new SolidBrush(SoftNeutralFill))
+                    using (Pen border = CreateRoundedPen(NeutralSlate, 1.8f))
+                    {
+                        g.FillPath(fill, path);
+                        g.DrawPath(border, path);
+                    }
+                    using (Pen tick = CreateRoundedPen(OfficeBlue, 1.8f))
+                    {
+                        g.DrawLine(tick, 8.5f, 9.5f, 8.5f, 15.5f);
+                        g.DrawLine(tick, 13.5f, 9.5f, 13.5f, 13.5f);
+                        g.DrawLine(tick, 18.5f, 9.5f, 18.5f, 15.5f);
+                        g.DrawLine(tick, 23.5f, 9.5f, 23.5f, 13.5f);
+                    }
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 32x32: Subtle field icon for Format comboBox.
+        /// </summary>
+        public static Bitmap CreateFormatFieldIcon()
+        {
+            Bitmap bmp = CreateCanvas(32);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                {
+                    RectangleF rect = new RectangleF(5.0f, 4.5f, 22.0f, 23.0f);
+                    using (GraphicsPath path = CreateRoundedRect(rect, 3.0f))
+                    using (SolidBrush fill = new SolidBrush(Color.White))
+                    using (Pen border = CreateRoundedPen(FrameBorder, 1.9f))
+                    {
+                        g.FillPath(fill, path);
+                        g.DrawPath(border, path);
+                    }
+                    using (Pen mountain = CreateRoundedPen(OfficeBlue, 2.0f))
+                    {
+                        g.DrawLines(mountain, new PointF[]
+                        {
+                            new PointF(8.5f, 22.0f),
+                            new PointF(13.5f, 15.5f),
+                            new PointF(17.8f, 20.0f),
+                            new PointF(21.0f, 16.8f),
+                            new PointF(23.5f, 22.0f)
+                        });
+                    }
+                    using (SolidBrush sun = new SolidBrush(PowerPointAccent))
+                    {
+                        g.FillEllipse(sun, 18.5f, 9.0f, 4.0f, 4.0f);
+                    }
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 32x32: Subtle field icon for DPI comboBox.
+        /// </summary>
+        public static Bitmap CreateDpiFieldIcon()
+        {
+            Bitmap bmp = CreateCanvas(32);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                {
+                    using (SolidBrush accent = new SolidBrush(OfficeBlueSoftFill))
+                    using (Pen accentPen = CreateRoundedPen(OfficeBlue, 1.8f))
+                    using (Pen neutralPen = CreateRoundedPen(FrameBorder, 1.8f))
+                    {
+                        RectangleF r1 = new RectangleF(5.0f, 5.0f, 9.0f, 9.0f);
+                        RectangleF r2 = new RectangleF(18.0f, 5.0f, 9.0f, 9.0f);
+                        RectangleF r3 = new RectangleF(5.0f, 18.0f, 9.0f, 9.0f);
+                        RectangleF r4 = new RectangleF(18.0f, 18.0f, 9.0f, 9.0f);
+
+                        g.FillRectangle(accent, r2);
+                        g.FillRectangle(accent, r3);
+                        g.DrawRectangle(neutralPen, r1.X, r1.Y, r1.Width, r1.Height);
+                        g.DrawRectangle(accentPen, r2.X, r2.Y, r2.Width, r2.Height);
+                        g.DrawRectangle(accentPen, r3.X, r3.Y, r3.Width, r3.Height);
+                        g.DrawRectangle(neutralPen, r4.X, r4.Y, r4.Width, r4.Height);
+                    }
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 32x32: Subtle field icon for Scope comboBox.
+        /// </summary>
+        public static Bitmap CreateScopeFieldIcon()
+        {
+            Bitmap bmp = CreateCanvas(32);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                {
+                    RectangleF slide = new RectangleF(4.0f, 6.0f, 24.0f, 16.5f);
+                    using (GraphicsPath path = CreateRoundedRect(slide, 2.5f))
+                    using (SolidBrush fill = new SolidBrush(Color.White))
+                    using (Pen border = CreateRoundedPen(FrameBorder, 1.9f))
+                    {
+                        g.FillPath(fill, path);
+                        g.DrawPath(border, path);
+                    }
+                    using (Pen stand = CreateRoundedPen(OfficeBlue, 2.0f))
+                    {
+                        g.DrawLine(stand, 16.0f, 22.8f, 16.0f, 26.5f);
+                        g.DrawLine(stand, 11.0f, 26.5f, 21.0f, 26.5f);
+                    }
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 32x32: Subtle field icon for Page Range comboBox.
+        /// </summary>
+        public static Bitmap CreatePageFieldIcon()
+        {
+            Bitmap bmp = CreateCanvas(32);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                using (Pen pen = CreateRoundedPen(FrameBorder, 2.1f))
+                {
+                    g.DrawLine(pen, 11.5f, 5.5f, 9.5f, 26.5f);
+                    g.DrawLine(pen, 22.5f, 5.5f, 20.5f, 26.5f);
+                    g.DrawLine(pen, 5.5f, 12.0f, 26.5f, 12.0f);
+                    g.DrawLine(pen, 5.5f, 20.0f, 26.5f, 20.0f);
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 32x32: Subtle field icon for Crop comboBox.
+        /// </summary>
+        public static Bitmap CreateCropFieldIcon()
+        {
+            Bitmap bmp = CreateCanvas(32);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                using (Pen pen = CreateRoundedPen(FrameBorder, 2.1f))
+                using (Pen accent = CreateRoundedPen(EmeraldGreen, 2.1f))
+                {
+                    g.DrawLine(pen, 9.5f, 4.5f, 9.5f, 22.5f);
+                    g.DrawLine(pen, 9.5f, 22.5f, 27.5f, 22.5f);
+                    g.DrawLine(accent, 4.5f, 9.5f, 22.5f, 9.5f);
+                    g.DrawLine(accent, 22.5f, 9.5f, 22.5f, 27.5f);
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 32x32: Subtle field icon for Margin comboBox.
+        /// </summary>
+        public static Bitmap CreateMarginFieldIcon()
+        {
+            Bitmap bmp = CreateCanvas(32);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                {
+                    using (Pen outer = new Pen(FrameBorder, 1.7f))
+                    {
+                        outer.DashStyle = DashStyle.Dash;
+                        outer.DashPattern = new float[] { 2.2f, 1.8f };
+                        g.DrawRectangle(outer, 4.5f, 4.5f, 23.0f, 23.0f);
+                    }
+                    RectangleF inner = new RectangleF(10.0f, 10.0f, 12.0f, 12.0f);
+                    using (SolidBrush fill = new SolidBrush(OfficeBlueSoftFill))
+                    using (Pen border = CreateRoundedPen(OfficeBlue, 1.8f))
+                    {
+                        g.FillRectangle(fill, inner);
+                        g.DrawRectangle(border, inner.X, inner.Y, inner.Width, inner.Height);
+                    }
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
         private static Bitmap CreateCanvas(int size)
         {
             Bitmap bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);

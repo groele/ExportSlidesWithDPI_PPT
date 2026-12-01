@@ -17,7 +17,7 @@ using PowerPoint = Microsoft.Office.Interop.PowerPoint;
 /// <summary>
 /// Export slides or selected figures as vector PDF/SVG/EMF/EPS or high-DPI images.
 /// </summary>
-/// V 8.1.1 — native Fluent layout + low-interruption export UX
+/// V 8.2.0 — native Fluent 4-group layout + unified GDI+ icon system
 namespace ExportSlidesWithDPIDoing
 {
     public partial class Ribbon1
@@ -103,7 +103,7 @@ namespace ExportSlidesWithDPIDoing
 
         private void DisposeButtonIcons()
         {
-            RibbonButton[] buttons = { button2, button6, button5, buttonInspect, buttonOpenFolder, buttonGroupExportPreview, buttonNamingRules, button4, button3 };
+            RibbonButton[] buttons = { button2, button6, button5, buttonInspect, buttonOpenFolder, buttonGroupExportPreview, buttonLocateExport, buttonViewExportReport, buttonNamingRules, button4, button3 };
             foreach (RibbonButton button in buttons)
             {
                 if (button != null && button.Image != null)
@@ -112,13 +112,6 @@ namespace ExportSlidesWithDPIDoing
                     button.Image = null;
                     image.Dispose();
                 }
-            }
-
-            if (splitLocateExport != null && splitLocateExport.Image != null)
-            {
-                Image image = splitLocateExport.Image;
-                splitLocateExport.Image = null;
-                image.Dispose();
             }
 
             RibbonMenu[] menus = { menuMarginUnit, menuHelp };
@@ -131,6 +124,17 @@ namespace ExportSlidesWithDPIDoing
                     image.Dispose();
                 }
             }
+
+            RibbonComboBox[] combos = { comboBox2, comboBox1, comboScope, editBox1, comboCrop, editBox2 };
+            foreach (RibbonComboBox combo in combos)
+            {
+                if (combo != null && combo.Image != null)
+                {
+                    Image image = combo.Image;
+                    combo.Image = null;
+                    image.Dispose();
+                }
+            }
         }
 
         private void InitializeControls()
@@ -138,23 +142,32 @@ namespace ExportSlidesWithDPIDoing
             isInitializing = true;
             try
             {
-                // Office supplies the 32×32 and 16×16 sizes. A custom 16×16 bitmap
-                // collapses a large button until each Chinese character sits on its own line.
-                button5.OfficeImageId = "Folder";
-                button2.OfficeImageId = "FileSaveAsPdfOrXps";
-                button6.OfficeImageId = "FileSaveAs";
-                buttonInspect.OfficeImageId = "ObjectSizeAndPropertiesDialog";
-                buttonOpenFolder.OfficeImageId = "FileOpen";
-                splitLocateExport.OfficeImageId = "Magnifier";
-                buttonCopyExportPath.OfficeImageId = "Copy";
-                buttonCopyExportFile.OfficeImageId = "CopyToFolder";
-                buttonViewExportReport.OfficeImageId = "FileProperties";
-                buttonGroupExportPreview.OfficeImageId = "FilePrintPreview";
-                buttonNamingRules.OfficeImageId = "FileProperties";
-                button4.OfficeImageId = "ContentsAndIndex";
-                button3.OfficeImageId = "About";
-                menuMarginUnit.OfficeImageId = "PropertySheet";
-                menuHelp.OfficeImageId = "Help";
+                // Unified Fluent GDI+ icon family: 64x64 for large buttons, 32x32 for small controls & field labels.
+                DisposeButtonIcons();
+                button5.Image = FluentIconRenderer.CreateFolderIcon();
+                button2.Image = FluentIconRenderer.CreateExportIcon();
+                button6.Image = FluentIconRenderer.CreateSaveAsIcon();
+                buttonInspect.Image = FluentIconRenderer.CreateInspectRulerIcon();
+                menuHelp.Image = FluentIconRenderer.CreateHelpLargeIcon();
+
+                buttonOpenFolder.Image = FluentIconRenderer.CreateOpenFolderIcon();
+                buttonGroupExportPreview.Image = FluentIconRenderer.CreatePreviewIcon();
+                buttonLocateExport.Image = FluentIconRenderer.CreateLocateIcon();
+                buttonViewExportReport.Image = FluentIconRenderer.CreateNamingIcon();
+                buttonNamingRules.Image = FluentIconRenderer.CreateNamingIcon();
+                menuMarginUnit.Image = FluentIconRenderer.CreateMarginUnitIcon();
+                button4.Image = FluentIconRenderer.CreateGuideIcon();
+                button3.Image = FluentIconRenderer.CreateAboutIcon();
+
+                comboBox2.Image = FluentIconRenderer.CreateFormatFieldIcon();
+                comboBox1.Image = FluentIconRenderer.CreateDpiFieldIcon();
+                if (comboScope != null)
+                    comboScope.Image = FluentIconRenderer.CreateScopeFieldIcon();
+                editBox1.Image = FluentIconRenderer.CreatePageFieldIcon();
+                if (comboCrop != null)
+                    comboCrop.Image = FluentIconRenderer.CreateCropFieldIcon();
+                if (editBox2 != null)
+                    editBox2.Image = FluentIconRenderer.CreateMarginFieldIcon();
 
                 comboBox2.Items.Clear();
                 foreach (string format in SupportedFormats)
@@ -174,7 +187,7 @@ namespace ExportSlidesWithDPIDoing
                 }
                 comboBox1.Text = options.Dpi + " DPI";
 
-                const string outputBoxWidth = "WWWWWWWW";
+                const string outputBoxWidth = "WWWWWWW";
                 comboBox2.SizeString = outputBoxWidth;
                 comboBox1.SizeString = outputBoxWidth;
                 editBox1.Items.Clear();
@@ -299,9 +312,7 @@ namespace ExportSlidesWithDPIDoing
                 this.buttonInspect.Click += ButtonInspect_Click;
             if (this.buttonOpenFolder != null)
                 this.buttonOpenFolder.Click += ButtonOpenFolder_Click;
-            this.splitLocateExport.Click += ButtonLocateExport_Click;
-            this.buttonCopyExportPath.Click += ButtonCopyExportPath_Click;
-            this.buttonCopyExportFile.Click += ButtonCopyExportFile_Click;
+            this.buttonLocateExport.Click += ButtonLocateExport_Click;
             this.buttonViewExportReport.Click += ButtonViewExportReport_Click;
             this.buttonGroupExportPreview.Click += ButtonExportPreview_Click;
             this.buttonNamingRules.Click += ButtonNamingRules_Click;
@@ -1738,12 +1749,8 @@ namespace ExportSlidesWithDPIDoing
                 buttonGroupExportPreview.Enabled = enabled;
             bool hasLastFile = !string.IsNullOrEmpty(lastExportedFile);
             bool hasReport = lastExportReport != null;
-            if (splitLocateExport != null)
-                splitLocateExport.Enabled = enabled && (hasLastFile || hasReport);
-            if (buttonCopyExportPath != null)
-                buttonCopyExportPath.Enabled = enabled && hasLastFile;
-            if (buttonCopyExportFile != null)
-                buttonCopyExportFile.Enabled = enabled && hasLastFile;
+            if (buttonLocateExport != null)
+                buttonLocateExport.Enabled = enabled && hasLastFile;
             if (buttonViewExportReport != null)
                 buttonViewExportReport.Enabled = enabled && hasReport;
 
@@ -1897,7 +1904,7 @@ namespace ExportSlidesWithDPIDoing
 
                 if (string.IsNullOrWhiteSpace(options.OutputFolder) || !Directory.Exists(options.OutputFolder))
                 {
-                    SetStatusBar("尚未设置导出目录，请先点击“选择文件夹”");
+                    SetStatusBar("尚未设置导出目录，请先点击“选择目录”");
                     return;
                 }
 

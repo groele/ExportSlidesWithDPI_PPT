@@ -759,16 +759,40 @@ namespace ExportSlidesWithDPI.Tests
             using (Bitmap b5 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateOpenFolderIcon())
             using (Bitmap b6 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateGuideIcon())
             using (Bitmap b7 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateAboutIcon())
+            using (Bitmap b8 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateHelpLargeIcon())
+            using (Bitmap b9 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreatePreviewIcon())
+            using (Bitmap b10 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateLocateIcon())
+            using (Bitmap b11 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateNamingIcon())
+            using (Bitmap b12 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateMarginUnitIcon())
+            using (Bitmap b13 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateFormatFieldIcon())
+            using (Bitmap b14 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateDpiFieldIcon())
+            using (Bitmap b15 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateScopeFieldIcon())
+            using (Bitmap b16 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreatePageFieldIcon())
+            using (Bitmap b17 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateCropFieldIcon())
+            using (Bitmap b18 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateMarginFieldIcon())
             {
                 AssertEqual(64, b1.Width, "ExportIcon width");
                 AssertEqual(64, b1.Height, "ExportIcon height");
                 AssertEqual(64, b2.Width, "SaveAsIcon width");
                 AssertEqual(64, b3.Width, "FolderIcon width");
                 AssertEqual(64, b4.Width, "InspectRulerIcon width");
+                AssertEqual(64, b8.Width, "HelpLargeIcon width");
                 AssertEqual(32, b5.Width, "OpenFolderIcon width");
                 AssertEqual(32, b6.Width, "GuideIcon width");
                 AssertEqual(32, b7.Width, "AboutIcon width");
+                AssertEqual(32, b9.Width, "PreviewIcon width");
+                AssertEqual(32, b10.Width, "LocateIcon width");
+                AssertEqual(32, b11.Width, "NamingIcon width");
+                AssertEqual(32, b12.Width, "MarginUnitIcon width");
+                AssertEqual(32, b13.Width, "FormatFieldIcon width");
+                AssertEqual(32, b14.Width, "DpiFieldIcon width");
+                AssertEqual(32, b15.Width, "ScopeFieldIcon width");
+                AssertEqual(32, b16.Width, "PageFieldIcon width");
+                AssertEqual(32, b17.Width, "CropFieldIcon width");
+                AssertEqual(32, b18.Width, "MarginFieldIcon width");
                 AssertEqual(PixelFormat.Format32bppArgb, b1.PixelFormat, "ExportIcon pixel format");
+                AssertEqual(PixelFormat.Format32bppArgb, b8.PixelFormat, "HelpLargeIcon pixel format");
+                AssertEqual(PixelFormat.Format32bppArgb, b13.PixelFormat, "FormatFieldIcon pixel format");
             }
         }
 

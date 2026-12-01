@@ -2,7 +2,7 @@
 
 # ExportSlidesWithDPI_PPT
 
-**面向论文图件与学术展示的 PowerPoint 真矢量 & 高 DPI 幻灯片导出插件（v8.1.1）**  
+**面向论文图件与学术展示的 PowerPoint 真矢量 & 高 DPI 幻灯片导出插件（v8.2.0）**  
 *PowerPoint VSTO add-in for true-vector cropped PDF/SVG/EMF/EPS, selection-only figure export, 8-bit grayscale & exact-DPI images, and physical dimension preflight.*
 
 ![Type](https://img.shields.io/badge/type-PowerPoint%20Add--in-blue?style=flat-square)
@@ -21,24 +21,22 @@ Part of **ResearchFlow Lab** — a local-first research productivity ecosystem f
 
 **ExportSlidesWithDPI_PPT** is a restrained, native-PowerPoint VSTO add-in engineered specifically for **academic paper figures**, sub-panel layouts, graphical abstracts, and conference slides.
 
-**ExportSlidesWithDPI_PPT（v8.1.1）** 采用克制、原生的 PowerPoint Fluent 功能区，内置零外部依赖的 **PDF / SVG / EMF 真矢量导出引擎**（SVG 采用 `LocalFonts` 纯净本地字体映射，无缝兼容 Adobe Illustrator 与 Word）、无剪贴板污染的 **仅选中图形导出**、面向电镜/黑白线图的 **8-bit 黑白灰度无损压缩**、**导出预览**、**模板化文件命名与覆盖策略**、支持单页与全文批量跳转的 **物理尺寸与字号预检（尺寸检查）**、**逐页导出报告**，以及精确 DPI 文件头写入。点击「导出」时若未设目录，会自动使用文稿旁 `ExportedFigures`（少打扰，无需弹窗选夹）；「保存位置 / 另存为」仍可显式指定路径。
+**ExportSlidesWithDPI_PPT（v8.2.0）** 采用克制、原生的 PowerPoint 4 组 Fluent 功能区与统一高分自绘图标体系，内置零外部依赖的 **PDF / SVG / EMF 真矢量导出引擎**（SVG 采用 `LocalFonts` 纯净本地字体映射，无缝兼容 Adobe Illustrator 与 Word）、无剪贴板污染的 **仅选中图形导出**、面向电镜/黑白线图的 **8-bit 黑白灰度无损压缩**、**导出预览**、**模板化文件命名与覆盖策略**、支持单页与全文批量跳转的 **物理尺寸与字号预检（尺寸检查）**、**逐页导出报告**，以及精确 DPI 文件头写入。点击「立即导出」时若未设目录，会自动使用文稿旁 `ExportedFigures`（少打扰，无需弹窗选夹）；「另存导出」仍可显式指定文件名与路径。
 
 ---
 
-## 02. Ribbon Layout (v8.1.1 · Fluent)
+## 02. Ribbon Layout (v8.2.0 · Native Fluent)
 
 | Ribbon Module | Controls & Workflow | 模块定位与说明 |
 |---|---|---|
-| **目录与导出** | `选择文件夹` · `导出` · `打开目录` · `导出预览` · `定位最近导出`（下拉：`复制文件路径` / `复制文件` / `查看导出报告`） | 目录与一键导出同组；首次导出自动落到 `ExportedFigures`，支持写前预览、一键定位、复制与查报告 |
-| **指定路径** | `另存为` | 独立成组：指定文件名/路径后立即导出 |
-| **输出参数** | `导出格式` · `位图精度`（框内 `DPI`）· `页码范围` | 支持 `0` / `all` / `1-3,5`；矢量格式自动置灰 DPI |
-| **范围与裁剪** | `导出对象` · `白边裁剪` · `四周留白` | 局部选区直出；留白数值按「留白单位」解释，支持 `px` / `mm` / `in` / `pt`，矢量按 `96 px/英寸` 换算 |
-| **辅助工具** | `尺寸检查` · `转为灰度` · `使用透明背景` · `PDF 按页拆分` | 支持全文批量检查与问题页跳转，导出开关直接平铺、一目了然 |
-| **偏好与帮助** | `命名规则` · `文件名追加时间戳` · `留白单位` · `帮助`（`使用说明` / `关于插件`） | 低频偏好设置与说明文档独立成组，减少主操作区干扰 |
+| **目录与导出** | `选择目录` · `立即导出` · `另存导出` · `打开目录` · `导出预览` · `定位最近` | 三大高频主操作 2+2 对称大图标一键直达，右侧三行统一按钮风格；首次导出自动落到 `ExportedFigures`，支持写前预览与一键定位 |
+| **输出格式** | `格式` · `精度` · `对象` · `转为灰度` · `透明背景` · `PDF 拆分` | 带引导图标的 2 字精炼参数列 + 独立输出开关列；矢量格式自动置灰 DPI |
+| **裁剪与尺寸** | `尺寸检查` · `页码` · `裁剪` · `留白` | 支持全文批量检查与问题页跳转，页码支持 `0` / `all` / `1-3,5`；留白支持 `px` / `mm` / `in` / `pt` |
+| **偏好与帮助** | `命名规则` · `留白单位` · `追加时间戳` · `帮助`（大图标：`导出报告` / `使用说明` / `关于插件`） | 严格 3 行垂直节奏 + 大图标帮助收尾，减少主操作区干扰 |
 
 ---
 
-## 03. Key Capabilities (v8.1.1)
+## 03. Key Capabilities (v8.2.0)
 
 | Capability | What it does | 中文说明 |
 |---|---|---|

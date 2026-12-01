@@ -903,15 +903,15 @@ namespace ExportSlidesWithDPIDoing.UI
                         AccentRed),
                     new GuideSection(
                         "2. 高清位图与黑白灰度（TIF LZW / PNG / DPI）",
-                        "位图支持 150、300、600 DPI，以及不超过 8192 像素的更高精度。TIF 自动启用 LZW 无损压缩；PNG 可使用透明背景；JPG 与 BMP 同样可导出。勾选「转为灰度」生成灰度图（JPG 为 24 位灰度，TIF 与 PNG 为 8 位）。勾选「文件名追加时间戳」可避免覆盖同名旧图。",
+                        "位图支持 150、300、600 DPI，以及不超过 8192 像素的更高精度。TIF 自动启用 LZW 无损压缩；PNG 可使用透明背景；JPG 与 BMP 同样可导出。勾选「转为灰度」生成灰度图（JPG 为 24 位灰度，TIF 与 PNG 为 8 位）。勾选「追加时间戳」可避免覆盖同名旧图。",
                         OfficeBlue),
                     new GuideSection(
-                        "3. 仅导出选中图形与白边裁剪（四周留白 px）",
-                        "在「导出对象」选择「仅选中图形」可只导出当前框选的局部子图，并暂时隐藏同页其余图形与母版图形。在「白边裁剪」选择「自动裁白边」可紧贴内容边界裁切。留白单位支持 px、mm、in、pt；矢量按 96 px/英寸换算，EMF 按可见图形紧裁且不追加留白。",
+                        "3. 仅导出选中图形与白边裁剪（留白 px）",
+                        "在「对象」选择「仅选中图形」可只导出当前框选的局部子图，并暂时隐藏同页其余图形与母版图形。在「裁剪」选择「自动裁白边」可紧贴内容边界裁切。留白单位支持 px、mm、in、pt；矢量按 96 px/英寸换算，EMF 按可见图形紧裁且不追加留白。",
                         EmeraldGreen),
                     new GuideSection(
                         "4. 页码、目录与排版预检",
-                        "页码框输入 0 / all / 1-3,5。未点「选择文件夹」时，点「导出」会自动写入文稿旁 ExportedFigures，状态栏提示结果，尽量不弹窗打断。投稿前可点「尺寸检查」评估单栏 (89 mm) / 双栏 (180 mm) 等效字号。",
+                        "页码框输入 0 / all / 1-3,5。未点「选择目录」时，点「导出」会自动写入文稿旁 ExportedFigures，状态栏提示结果，尽量不弹窗打断。投稿前可点「尺寸检查」评估单栏 (89 mm) / 双栏 (180 mm) 等效字号。",
                         FolderGold)
                 };
 
@@ -983,7 +983,7 @@ namespace ExportSlidesWithDPIDoing.UI
 
                 var aboutRows = new List<KeyValuePair<string, string>>
                 {
-                    new KeyValuePair<string, string>("当前版本", "v8.1.1"),
+                    new KeyValuePair<string, string>("当前版本", "v8.2.0"),
                     new KeyValuePair<string, string>("开发者", "Sekking (ResearchFlow Lab)"),
                     new KeyValuePair<string, string>("联系邮箱", "shikun.creative@gmail.com"),
                     new KeyValuePair<string, string>("支持格式", "PDF / SVG / EMF / EPS 真矢量 · TIF / PNG / JPG / BMP 高清位图")
