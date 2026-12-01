@@ -48,7 +48,6 @@
             this.buttonOpenFolder = this.Factory.CreateRibbonButton();
             this.buttonGroupExportPreview = this.Factory.CreateRibbonButton();
             this.buttonLocateExport = this.Factory.CreateRibbonButton();
-            this.buttonViewExportReport = this.Factory.CreateRibbonButton();
             this.group2 = this.Factory.CreateRibbonGroup();
             this.boxOutput = this.Factory.CreateRibbonBox();
             this.comboBox2 = this.Factory.CreateRibbonComboBox();
@@ -75,6 +74,7 @@
             this.checkMarginUnitPt = this.Factory.CreateRibbonCheckBox();
             this.checkBoxTimestamp = this.Factory.CreateRibbonCheckBox();
             this.menuHelp = this.Factory.CreateRibbonMenu();
+            this.buttonViewExportReport = this.Factory.CreateRibbonButton();
             this.button4 = this.Factory.CreateRibbonButton();
             this.button3 = this.Factory.CreateRibbonButton();
             this.PicExport.SuspendLayout();
@@ -116,7 +116,7 @@
             this.button5.Label = "选择目录";
             this.button5.Name = "button5";
             this.button5.ShowImage = true;
-            this.button5.SuperTip = "选择默认导出文件夹。未设置时，「导出」会自动使用文稿旁 ExportedFigures。";
+            this.button5.SuperTip = "选择默认导出文件夹。未设置时，「立即导出」会自动使用文稿旁 ExportedFigures。";
             // 
             // button2
             // 
@@ -163,14 +163,6 @@
             this.buttonLocateExport.Name = "buttonLocateExport";
             this.buttonLocateExport.ShowImage = true;
             this.buttonLocateExport.SuperTip = "在资源管理器中选中最近导出的文件。";
-            // 
-            // buttonViewExportReport
-            // 
-            this.buttonViewExportReport.Enabled = false;
-            this.buttonViewExportReport.Label = "导出报告";
-            this.buttonViewExportReport.Name = "buttonViewExportReport";
-            this.buttonViewExportReport.ShowImage = true;
-            this.buttonViewExportReport.SuperTip = "查看最近一次导出的逐页状态报告。裁切失败的页面会标明已保留原生矢量。";
             // 
             // group2
             // 
@@ -363,6 +355,14 @@
             this.menuHelp.Label = "帮助";
             this.menuHelp.Name = "menuHelp";
             this.menuHelp.ShowImage = true;
+            // 
+            // buttonViewExportReport
+            // 
+            this.buttonViewExportReport.Enabled = false;
+            this.buttonViewExportReport.Label = "导出报告";
+            this.buttonViewExportReport.Name = "buttonViewExportReport";
+            this.buttonViewExportReport.ShowImage = true;
+            this.buttonViewExportReport.SuperTip = "查看最近一次导出的逐页状态报告。裁切失败的页面会标明已保留原生矢量。";
             // 
             // button4
             // 

@@ -91,6 +91,40 @@ namespace ExportSlidesWithDPIDoing.Services
             originalDisplayMasterShapes = originalMaster;
         }
 
+        public static void EnsureActiveSelectionPresent(PowerPoint.Application app)
+        {
+            if (app == null)
+                throw new ArgumentNullException("app");
+
+            PowerPoint.DocumentWindow window = null;
+            PowerPoint.Selection selection = null;
+            PowerPoint.ShapeRange selectedRange = null;
+            try
+            {
+                window = app.ActiveWindow;
+                if (window == null)
+                    throw new InvalidOperationException("未找到活动窗口。");
+
+                selection = window.Selection;
+                if (selection == null ||
+                    (selection.Type != PowerPoint.PpSelectionType.ppSelectionShapes &&
+                     selection.Type != PowerPoint.PpSelectionType.ppSelectionText))
+                {
+                    throw new InvalidOperationException("请先在幻灯片中框选要导出的图形对象，或改用「按页码范围」。");
+                }
+
+                selectedRange = GetSelectedShapeRange(selection);
+                if (selectedRange == null || selectedRange.Count == 0)
+                    throw new InvalidOperationException("未检测到有效的选中图形，请重新选择后再试。");
+            }
+            finally
+            {
+                OutputFileService.ReleaseComObject(selectedRange);
+                OutputFileService.ReleaseComObject(selection);
+                OutputFileService.ReleaseComObject(window);
+            }
+        }
+
         public static SlideSelectionScope CreateFromActiveSelection(PowerPoint.Application app, PowerPoint.Presentation pres)
         {
             if (app == null)

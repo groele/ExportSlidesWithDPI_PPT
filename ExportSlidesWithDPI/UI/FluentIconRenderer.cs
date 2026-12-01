@@ -756,6 +756,53 @@ namespace ExportSlidesWithDPIDoing.UI
         }
 
         /// <summary>
+        /// 32x32: Clean export report icon (document + emerald green status badge).
+        /// </summary>
+        public static Bitmap CreateReportIcon()
+        {
+            Bitmap bmp = CreateCanvas(32);
+            try
+            {
+                using (Graphics g = CreateHighQualityGraphics(bmp))
+                {
+                    RectangleF rect = new RectangleF(4.5f, 3.5f, 19.0f, 23.0f);
+                    using (GraphicsPath path = CreateRoundedRect(rect, 2.8f))
+                    using (SolidBrush fill = new SolidBrush(Color.White))
+                    using (Pen border = CreateRoundedPen(NeutralSlate, 1.8f))
+                    {
+                        g.FillPath(fill, path);
+                        g.DrawPath(border, path);
+                    }
+                    using (Pen line = CreateRoundedPen(SubtleLine, 1.8f))
+                    {
+                        g.DrawLine(line, 8.5f, 10.0f, 19.5f, 10.0f);
+                        g.DrawLine(line, 8.5f, 15.0f, 17.5f, 15.0f);
+                        g.DrawLine(line, 8.5f, 20.0f, 14.5f, 20.0f);
+                    }
+                    using (SolidBrush badge = new SolidBrush(EmeraldGreen))
+                    {
+                        g.FillEllipse(badge, 16.5f, 16.5f, 12.0f, 12.0f);
+                    }
+                    using (Pen check = CreateRoundedPen(Color.White, 1.9f))
+                    {
+                        g.DrawLines(check, new PointF[]
+                        {
+                            new PointF(19.6f, 22.6f),
+                            new PointF(21.7f, 24.8f),
+                            new PointF(25.6f, 20.3f)
+                        });
+                    }
+                }
+                return bmp;
+            }
+            catch
+            {
+                bmp.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
         /// 32x32: Clean ruler unit icon for margin unit menu.
         /// </summary>
         public static Bitmap CreateMarginUnitIcon()

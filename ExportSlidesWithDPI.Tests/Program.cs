@@ -68,6 +68,11 @@ namespace ExportSlidesWithDPI.Tests
             RunTest("ExportOptions_RetargetPhysicalMargin", TestRetargetPhysicalMargin);
             RunTest("ImageExportService_GrayscaleJpegAndDpiCap", TestGrayscaleJpegAndDpiCap);
 
+            // 10. v8.2+ audit fixes: transparent PNG white preservation, inward scan, version-independent settings
+            RunTest("BoundingBoxDetector_TransparentPngPreservesOpaqueWhite", TestTransparentPngPreservesOpaqueWhite);
+            RunTest("BoundingBoxDetector_InwardScanMatchesScatteredPixels", TestInwardScanScatteredPixels);
+            RunTest("SettingsService_VersionIndependentXmlRoundTrip", TestSettingsServiceXmlRoundTrip);
+
             Console.WriteLine();
             Console.WriteLine("Summary: {0} passed, {1} failed, {2} total.", _passed, _failed, _passed + _failed);
             return _failed == 0 ? 0 : 1;
@@ -494,6 +499,7 @@ namespace ExportSlidesWithDPI.Tests
 
                 using (Image tif = Image.FromFile(tifPath))
                 {
+                    AssertEqual(PixelFormat.Format24bppRgb, tif.PixelFormat, "Color TIFF must be 24bpp RGB without extra alpha channel");
                     AssertClose(600.0, tif.HorizontalResolution, 0.1, "TIFF HorizontalResolution");
                     AssertClose(600.0, tif.VerticalResolution, 0.1, "TIFF VerticalResolution");
                 }
@@ -770,6 +776,7 @@ namespace ExportSlidesWithDPI.Tests
             using (Bitmap b16 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreatePageFieldIcon())
             using (Bitmap b17 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateCropFieldIcon())
             using (Bitmap b18 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateMarginFieldIcon())
+            using (Bitmap b19 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateReportIcon())
             {
                 AssertEqual(64, b1.Width, "ExportIcon width");
                 AssertEqual(64, b1.Height, "ExportIcon height");
@@ -790,9 +797,11 @@ namespace ExportSlidesWithDPI.Tests
                 AssertEqual(32, b16.Width, "PageFieldIcon width");
                 AssertEqual(32, b17.Width, "CropFieldIcon width");
                 AssertEqual(32, b18.Width, "MarginFieldIcon width");
+                AssertEqual(32, b19.Width, "ReportIcon width");
                 AssertEqual(PixelFormat.Format32bppArgb, b1.PixelFormat, "ExportIcon pixel format");
                 AssertEqual(PixelFormat.Format32bppArgb, b8.PixelFormat, "HelpLargeIcon pixel format");
                 AssertEqual(PixelFormat.Format32bppArgb, b13.PixelFormat, "FormatFieldIcon pixel format");
+                AssertEqual(PixelFormat.Format32bppArgb, b19.PixelFormat, "ReportIcon pixel format");
             }
         }
 
@@ -1025,6 +1034,115 @@ namespace ExportSlidesWithDPI.Tests
                     AssertEqual(32, saved.Width, "JPEG width");
                     AssertEqual(24, saved.Height, "JPEG height");
                 }
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
+
+        private static void TestTransparentPngPreservesOpaqueWhite()
+        {
+            using (var bmp = new Bitmap(200, 120, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.Transparent);
+                    // Pure white opaque label on the left, colored bar on the right
+                    using (var whiteBrush = new SolidBrush(Color.FromArgb(255, 255, 255, 255)))
+                    using (var blueBrush = new SolidBrush(Color.FromArgb(255, 30, 100, 200)))
+                    {
+                        g.FillRectangle(whiteBrush, 20, 30, 30, 40);
+                        g.FillRectangle(blueBrush, 100, 40, 40, 50);
+                    }
+                }
+
+                // Legacy white-background mode ignores opaque white
+                Rectangle whiteBgBounds = BoundingBoxDetector.DetectPixelBounds(bmp, alphaOnlyBackground: false);
+                AssertEqual(100, whiteBgBounds.Left, "White-background mode ignores white foreground");
+
+                // Transparent mode MUST preserve opaque white elements
+                Rectangle alphaBounds = BoundingBoxDetector.DetectPixelBounds(bmp, alphaOnlyBackground: true);
+                AssertEqual(20, alphaBounds.Left, "Alpha-only mode preserves white foreground Left");
+                AssertEqual(30, alphaBounds.Top, "Alpha-only mode preserves white foreground Top");
+                AssertEqual(140, alphaBounds.Right, "Alpha-only mode Right");
+                AssertEqual(90, alphaBounds.Bottom, "Alpha-only mode Bottom");
+
+                using (Bitmap cropped = BoundingBoxDetector.CropWhiteSpace(bmp, 4, 300, alphaOnlyBackground: true))
+                {
+                    AssertEqual(128, cropped.Width, "Transparent crop width (120 + 2*4)");
+                    AssertEqual(68, cropped.Height, "Transparent crop height (60 + 2*4)");
+                }
+            }
+        }
+
+        private static void TestInwardScanScatteredPixels()
+        {
+            using (var bmp = new Bitmap(160, 100, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.White);
+                }
+                // Place 4 extreme pixels on different rows/columns
+                bmp.SetPixel(80, 12, Color.Black);   // top
+                bmp.SetPixel(15, 55, Color.Black);   // left
+                bmp.SetPixel(142, 40, Color.Black);  // right
+                bmp.SetPixel(70, 88, Color.Black);   // bottom
+
+                Rectangle bounds = BoundingBoxDetector.DetectPixelBounds(bmp);
+                AssertEqual(15, bounds.Left, "Inward scan Left");
+                AssertEqual(12, bounds.Top, "Inward scan Top");
+                AssertEqual(143, bounds.Right, "Inward scan Right");
+                AssertEqual(89, bounds.Bottom, "Inward scan Bottom");
+            }
+        }
+
+        private static void TestSettingsServiceXmlRoundTrip()
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "ExportSlidesSettingsTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            string settingsPath = Path.Combine(tempDir, "settings.xml");
+            try
+            {
+                var input = new ExportOptions
+                {
+                    OutputFolder = @"D:\Figures\Paper1",
+                    Format = "tif",
+                    Dpi = 600,
+                    CropWhiteSpace = true,
+                    MarginPixels = 16,
+                    MarginUnit = MarginUnit.Millimetre,
+                    PdfSplitPerSlide = false,
+                    Grayscale = true,
+                    AppendTimestamp = true,
+                    TransparentBackground = false,
+                    PageRangeText = "1-3,5",
+                    ExportSelectionOnly = true,
+                    FileNameTemplate = "Figure_{页码}",
+                    PageNumberPadding = 2,
+                    OverwritePolicy = FileOverwritePolicy.AutoRename
+                };
+
+                SettingsService.SaveToFile(input, settingsPath);
+                AssertTrue(File.Exists(settingsPath), "settings.xml must be created");
+
+                ExportOptions loaded = SettingsService.LoadFromFile(settingsPath);
+                AssertTrue(loaded != null, "LoadFromFile must return options");
+                AssertEqual(input.OutputFolder, loaded.OutputFolder, "OutputFolder");
+                AssertEqual(input.Format, loaded.Format, "Format");
+                AssertEqual(input.Dpi, loaded.Dpi, "Dpi");
+                AssertEqual(input.MarginPixels, loaded.MarginPixels, "MarginPixels");
+                AssertEqual(input.MarginUnit, loaded.MarginUnit, "MarginUnit");
+                AssertEqual(input.PdfSplitPerSlide, loaded.PdfSplitPerSlide, "PdfSplitPerSlide");
+                AssertEqual(input.Grayscale, loaded.Grayscale, "Grayscale");
+                AssertEqual(input.AppendTimestamp, loaded.AppendTimestamp, "AppendTimestamp");
+                AssertEqual(input.PageRangeText, loaded.PageRangeText, "PageRangeText");
+                AssertEqual(input.ExportSelectionOnly, loaded.ExportSelectionOnly, "ExportSelectionOnly");
+                AssertEqual(input.FileNameTemplate, loaded.FileNameTemplate, "FileNameTemplate");
+                AssertEqual(input.PageNumberPadding, loaded.PageNumberPadding, "PageNumberPadding");
+                AssertEqual(input.OverwritePolicy, loaded.OverwritePolicy, "OverwritePolicy");
             }
             finally
             {

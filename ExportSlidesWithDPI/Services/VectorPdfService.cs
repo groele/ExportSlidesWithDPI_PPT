@@ -222,11 +222,18 @@ namespace ExportSlidesWithDPIDoing.Services
                             {
                                 ExportRangeAsVectorPdf(pres, Tuple.Create(slideNumber, slideNumber), rawPdfTemp.Path);
                                 NormalizedRect bounds = ProbeSlideNormalizedBounds(pres, slideNumber);
-                                ApplyVectorCropToPdfFile(
-                                    rawPdfTemp.Path,
-                                    stagingPath,
-                                    new List<NormalizedRect> { bounds },
-                                    options.MarginPoints);
+                                if (bounds.IsEmpty)
+                                {
+                                    File.Copy(rawPdfTemp.Path, stagingPath, true);
+                                }
+                                else
+                                {
+                                    ApplyVectorCropToPdfFile(
+                                        rawPdfTemp.Path,
+                                        stagingPath,
+                                        new List<NormalizedRect> { bounds },
+                                        options.MarginPoints);
+                                }
                             }
                         }
                         else
@@ -584,9 +591,19 @@ namespace ExportSlidesWithDPIDoing.Services
             PowerPoint.PrintRange activeRange = null;
             var savedRanges = new List<Tuple<int, int>>();
             bool rangesModified = false;
+            bool wasSaved = false;
 
             try
             {
+                try
+                {
+                    wasSaved = pres.Saved == Office.MsoTriState.msoTrue;
+                }
+                catch
+                {
+                    wasSaved = false;
+                }
+
                 printOptions = pres.PrintOptions;
                 ranges = printOptions.Ranges;
 
@@ -650,6 +667,18 @@ namespace ExportSlidesWithDPIDoing.Services
                     catch (Exception ex)
                     {
                         Debug.WriteLine("恢复 PrintOptions.Ranges 失败：" + ex);
+                    }
+
+                    if (wasSaved)
+                    {
+                        try
+                        {
+                            pres.Saved = Office.MsoTriState.msoTrue;
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.WriteLine("恢复演示文稿保存状态失败：" + ex);
+                        }
                     }
                 }
 

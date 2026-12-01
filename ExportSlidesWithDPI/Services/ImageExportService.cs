@@ -130,14 +130,17 @@ namespace ExportSlidesWithDPIDoing.Services
             {
                 using (var tempFile = new OutputFileService.TempFile("png"))
                 {
+                    bool transparentPng = options.TransparentBackground &&
+                                          !options.Grayscale &&
+                                          string.Equals(options.Format, "png", StringComparison.OrdinalIgnoreCase);
                     ExportSlideRawPng(pres, slideNumber, slideWidthPt, slideHeightPt, outputWidth, outputHeight,
-                        options.TransparentBackground && string.Equals(options.Format, "png", StringComparison.OrdinalIgnoreCase),
+                        transparentPng,
                         tempFile.Path);
 
                     int safeDpi = Math.Max(1, options.Dpi);
                     using (Image sourceImage = Image.FromFile(tempFile.Path))
                     using (Bitmap outputBitmap = options.CropWhiteSpace
-                        ? BoundingBoxDetector.CropWhiteSpace(sourceImage, options.GetMarginPixels(safeDpi), safeDpi)
+                        ? BoundingBoxDetector.CropWhiteSpace(sourceImage, options.GetMarginPixels(safeDpi), safeDpi, transparentPng)
                         : CloneWithDpi(sourceImage, safeDpi))
                     {
                         outputBitmap.SetResolution(safeDpi, safeDpi);
@@ -204,7 +207,7 @@ namespace ExportSlidesWithDPIDoing.Services
 
                 using (Image rawImage = Image.FromFile(tempFile.Path))
                 {
-                    Rectangle rawPreviewBounds = BoundingBoxDetector.DetectPixelBounds(rawImage);
+                    Rectangle rawPreviewBounds = BoundingBoxDetector.DetectPixelBounds(rawImage, transparentPng);
                     bool emfIgnoresMargin = string.Equals(options.Format, "emf", StringComparison.OrdinalIgnoreCase);
                     int targetMarginPx = options.CropWhiteSpace && !emfIgnoresMargin
                         ? options.GetMarginPixels(targetDpi)
@@ -229,7 +232,7 @@ namespace ExportSlidesWithDPIDoing.Services
                         : 0;
 
                     Bitmap croppedOrFull = options.CropWhiteSpace
-                        ? BoundingBoxDetector.CropWhiteSpace(rawImage, previewMarginPx, previewDpi)
+                        ? BoundingBoxDetector.CropWhiteSpace(rawImage, previewMarginPx, previewDpi, transparentPng)
                         : CloneWithDpi(rawImage, previewDpi);
 
                     Rectangle contentRectInPreview = Rectangle.Empty;
@@ -395,7 +398,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 {
                     case "tif":
                     case "tiff":
-                        SaveTiffLzw(workingBitmap, outputPath);
+                        SaveTiffLzw(workingBitmap, outputPath, safeDpi);
                         break;
 
                     case "jpg":
@@ -408,7 +411,7 @@ namespace ExportSlidesWithDPIDoing.Services
                         break;
 
                     case "bmp":
-                        workingBitmap.Save(outputPath, ImageFormat.Bmp);
+                        SaveBmp24Bpp(workingBitmap, outputPath, safeDpi);
                         break;
 
                     default:
@@ -701,43 +704,76 @@ namespace ExportSlidesWithDPIDoing.Services
             return clone;
         }
 
-        private static void SaveTiffLzw(Bitmap bitmap, string outputPath)
+        private static Bitmap FlattenTo24BppRgbIfNeeded(Bitmap bitmap, int dpi, out bool ownsFlattened)
         {
-            ImageCodecInfo encoder = GetImageEncoder("image/tiff");
-            if (encoder == null)
+            ownsFlattened = false;
+            if (bitmap.PixelFormat == PixelFormat.Format24bppRgb ||
+                bitmap.PixelFormat == PixelFormat.Format8bppIndexed)
             {
-                bitmap.Save(outputPath, ImageFormat.Tiff);
-                return;
+                return bitmap;
             }
 
-            using (var encoderParams = new EncoderParameters(1))
-            using (var compressionParam = new EncoderParameter(Encoder.Compression, (long)EncoderValue.CompressionLZW))
+            var flattened = new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format24bppRgb);
+            using (var graphics = Graphics.FromImage(flattened))
             {
-                encoderParams.Param[0] = compressionParam;
-                bitmap.Save(outputPath, encoder, encoderParams);
+                graphics.Clear(Color.White);
+                graphics.DrawImage(bitmap, 0, 0, bitmap.Width, bitmap.Height);
+            }
+            flattened.SetResolution(Math.Max(1, dpi), Math.Max(1, dpi));
+            ownsFlattened = true;
+            return flattened;
+        }
+
+        private static void SaveTiffLzw(Bitmap bitmap, string outputPath, int dpi)
+        {
+            ImageCodecInfo encoder = GetImageEncoder("image/tiff");
+            bool ownsFlattened;
+            Bitmap target = FlattenTo24BppRgbIfNeeded(bitmap, dpi, out ownsFlattened);
+            try
+            {
+                if (encoder == null)
+                {
+                    target.Save(outputPath, ImageFormat.Tiff);
+                    return;
+                }
+
+                using (var encoderParams = new EncoderParameters(1))
+                using (var compressionParam = new EncoderParameter(Encoder.Compression, (long)EncoderValue.CompressionLZW))
+                {
+                    encoderParams.Param[0] = compressionParam;
+                    target.Save(outputPath, encoder, encoderParams);
+                }
+            }
+            finally
+            {
+                if (ownsFlattened)
+                    target.Dispose();
+            }
+        }
+
+        private static void SaveBmp24Bpp(Bitmap bitmap, string outputPath, int dpi)
+        {
+            bool ownsFlattened;
+            Bitmap target = FlattenTo24BppRgbIfNeeded(bitmap, dpi, out ownsFlattened);
+            try
+            {
+                target.Save(outputPath, ImageFormat.Bmp);
+            }
+            finally
+            {
+                if (ownsFlattened)
+                    target.Dispose();
             }
         }
 
         private static void SaveJpegHighQuality(Bitmap bitmap, string outputPath, int dpi)
         {
             ImageCodecInfo encoder = GetImageEncoder("image/jpeg");
-            Bitmap target = bitmap;
-            Bitmap flattened = null;
+            bool ownsFlattened;
+            Bitmap target = FlattenTo24BppRgbIfNeeded(bitmap, dpi, out ownsFlattened);
 
             try
             {
-                if (bitmap.PixelFormat != PixelFormat.Format24bppRgb)
-                {
-                    flattened = new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format24bppRgb);
-                    using (var graphics = Graphics.FromImage(flattened))
-                    {
-                        graphics.Clear(Color.White);
-                        graphics.DrawImage(bitmap, 0, 0, bitmap.Width, bitmap.Height);
-                    }
-                    flattened.SetResolution(dpi, dpi);
-                    target = flattened;
-                }
-
                 if (encoder == null)
                 {
                     target.Save(outputPath, ImageFormat.Jpeg);
@@ -753,8 +789,8 @@ namespace ExportSlidesWithDPIDoing.Services
             }
             finally
             {
-                if (flattened != null)
-                    flattened.Dispose();
+                if (ownsFlattened)
+                    target.Dispose();
             }
         }
 

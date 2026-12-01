@@ -27,14 +27,14 @@ namespace ExportSlidesWithDPIDoing.Services
 
         /// <summary>
         /// Scans an image in 32bpp ARGB using a single reusable row buffer and returns
-        /// the normalized [0, 1] bounding box of non-white, non-transparent content.
+        /// the normalized [0, 1] bounding box of non-background content.
         /// </summary>
-        public static NormalizedRect DetectNormalizedBounds(Image image)
+        public static NormalizedRect DetectNormalizedBounds(Image image, bool alphaOnlyBackground = false)
         {
             if (image == null || image.Width <= 0 || image.Height <= 0)
                 return NormalizedRect.Empty;
 
-            Rectangle pixelBounds = DetectPixelBounds(image);
+            Rectangle pixelBounds = DetectPixelBounds(image, alphaOnlyBackground);
             if (pixelBounds.IsEmpty)
                 return NormalizedRect.Empty;
 
@@ -48,35 +48,47 @@ namespace ExportSlidesWithDPIDoing.Services
             };
         }
 
-        public static Rectangle DetectPixelBounds(Image image)
+        public static Rectangle DetectPixelBounds(Image image, bool alphaOnlyBackground = false)
         {
+            if (image == null || image.Width <= 0 || image.Height <= 0)
+                return Rectangle.Empty;
+
+            Bitmap existingArgb = image as Bitmap;
+            if (existingArgb != null && existingArgb.PixelFormat == PixelFormat.Format32bppArgb)
+            {
+                return DetectPixelBoundsFromArgb(existingArgb, alphaOnlyBackground);
+            }
+
             using (var bitmap = ToArgbBitmap(image))
             {
-                return DetectPixelBoundsFromArgb(bitmap);
+                return DetectPixelBoundsFromArgb(bitmap, alphaOnlyBackground);
             }
         }
 
-        public static Bitmap CropWhiteSpace(Image image, int marginPixels, int targetDpi)
+        public static Bitmap CropWhiteSpace(Image image, int marginPixels, int targetDpi, bool alphaOnlyBackground = false)
         {
             int safeDpi = Math.Max(1, targetDpi);
             int safeMargin = Math.Max(0, marginPixels);
 
             try
             {
-                using (var bitmap = ToArgbBitmap(image))
+                Bitmap existingArgb = image as Bitmap;
+                bool reuseSource = existingArgb != null && existingArgb.PixelFormat == PixelFormat.Format32bppArgb;
+                Bitmap workingBitmap = reuseSource ? existingArgb : ToArgbBitmap(image);
+                try
                 {
-                    Rectangle bounds = DetectPixelBoundsFromArgb(bitmap);
+                    Rectangle bounds = DetectPixelBoundsFromArgb(workingBitmap, alphaOnlyBackground);
                     if (bounds.IsEmpty)
                     {
-                        var unchanged = new Bitmap(bitmap);
+                        var unchanged = new Bitmap(workingBitmap);
                         unchanged.SetResolution(safeDpi, safeDpi);
                         return unchanged;
                     }
 
                     int left = Math.Max(0, bounds.Left - safeMargin);
                     int top = Math.Max(0, bounds.Top - safeMargin);
-                    int right = Math.Min(bitmap.Width - 1, bounds.Right - 1 + safeMargin);
-                    int bottom = Math.Min(bitmap.Height - 1, bounds.Bottom - 1 + safeMargin);
+                    int right = Math.Min(workingBitmap.Width - 1, bounds.Right - 1 + safeMargin);
+                    int bottom = Math.Min(workingBitmap.Height - 1, bounds.Bottom - 1 + safeMargin);
 
                     int newWidth = right - left + 1;
                     int newHeight = bottom - top + 1;
@@ -86,7 +98,7 @@ namespace ExportSlidesWithDPIDoing.Services
                     {
                         graphics.CompositingMode = CompositingMode.SourceCopy;
                         graphics.DrawImage(
-                            bitmap,
+                            workingBitmap,
                             new Rectangle(0, 0, newWidth, newHeight),
                             new Rectangle(left, top, newWidth, newHeight),
                             GraphicsUnit.Pixel);
@@ -94,6 +106,11 @@ namespace ExportSlidesWithDPIDoing.Services
 
                     croppedBitmap.SetResolution(safeDpi, safeDpi);
                     return croppedBitmap;
+                }
+                finally
+                {
+                    if (!reuseSource && workingBitmap != null)
+                        workingBitmap.Dispose();
                 }
             }
             catch (Exception ex)
@@ -116,12 +133,12 @@ namespace ExportSlidesWithDPIDoing.Services
             return bitmap;
         }
 
-        private static Rectangle DetectPixelBoundsFromArgb(Bitmap bitmap)
+        private static Rectangle DetectPixelBoundsFromArgb(Bitmap bitmap, bool alphaOnlyBackground)
         {
             int width = bitmap.Width;
             int height = bitmap.Height;
             int left = width;
-            int top = height;
+            int top = -1;
             int right = -1;
             int bottom = -1;
 
@@ -132,6 +149,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 int stride = Math.Abs(data.Stride);
                 byte[] pixels = new byte[stride];
 
+                // 1. Scan top-down until first non-background row
                 for (int y = 0; y < height; y++)
                 {
                     IntPtr rowPointer = new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride);
@@ -139,12 +157,88 @@ namespace ExportSlidesWithDPIDoing.Services
                     for (int x = 0; x < width; x++)
                     {
                         int offset = x * 4;
-                        if (!IsBackgroundPixel(pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3]))
+                        if (!IsBackgroundPixel(pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3], alphaOnlyBackground))
                         {
+                            top = y;
+                            left = x;
+                            right = x;
+                            for (int rx = width - 1; rx > x; rx--)
+                            {
+                                int ro = rx * 4;
+                                if (!IsBackgroundPixel(pixels[ro], pixels[ro + 1], pixels[ro + 2], pixels[ro + 3], alphaOnlyBackground))
+                                {
+                                    right = rx;
+                                    break;
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    if (top >= 0)
+                        break;
+                }
+
+                if (top < 0)
+                    return Rectangle.Empty;
+
+                // 2. Scan bottom-up until first non-background row
+                bottom = top;
+                for (int y = height - 1; y > top; y--)
+                {
+                    IntPtr rowPointer = new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride);
+                    Marshal.Copy(rowPointer, pixels, 0, stride);
+                    bool found = false;
+                    for (int x = 0; x < width; x++)
+                    {
+                        int offset = x * 4;
+                        if (!IsBackgroundPixel(pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3], alphaOnlyBackground))
+                        {
+                            bottom = y;
                             if (x < left) left = x;
-                            if (y < top) top = y;
                             if (x > right) right = x;
-                            if (y > bottom) bottom = y;
+                            for (int rx = width - 1; rx > right; rx--)
+                            {
+                                int ro = rx * 4;
+                                if (!IsBackgroundPixel(pixels[ro], pixels[ro + 1], pixels[ro + 2], pixels[ro + 3], alphaOnlyBackground))
+                                {
+                                    right = rx;
+                                    break;
+                                }
+                            }
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (found)
+                        break;
+                }
+
+                // 3. Scan interior rows inward for tighter left/right bounds
+                for (int y = top + 1; y < bottom; y++)
+                {
+                    if (left == 0 && right == width - 1)
+                        break;
+
+                    IntPtr rowPointer = new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride);
+                    Marshal.Copy(rowPointer, pixels, 0, stride);
+
+                    for (int x = 0; x < left; x++)
+                    {
+                        int offset = x * 4;
+                        if (!IsBackgroundPixel(pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3], alphaOnlyBackground))
+                        {
+                            left = x;
+                            break;
+                        }
+                    }
+
+                    for (int x = width - 1; x > right; x--)
+                    {
+                        int offset = x * 4;
+                        if (!IsBackgroundPixel(pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3], alphaOnlyBackground))
+                        {
+                            right = x;
+                            break;
                         }
                     }
                 }
@@ -160,12 +254,17 @@ namespace ExportSlidesWithDPIDoing.Services
             return Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
         }
 
-        private static bool IsBackgroundPixel(byte blue, byte green, byte red, byte alpha)
+        private static bool IsBackgroundPixel(byte blue, byte green, byte red, byte alpha, bool alphaOnlyBackground)
         {
-            return alpha <= WhiteTolerance ||
-                   (red >= 255 - WhiteTolerance &&
-                    green >= 255 - WhiteTolerance &&
-                    blue >= 255 - WhiteTolerance);
+            if (alpha <= WhiteTolerance)
+                return true;
+
+            if (alphaOnlyBackground)
+                return false;
+
+            return red >= 255 - WhiteTolerance &&
+                   green >= 255 - WhiteTolerance &&
+                   blue >= 255 - WhiteTolerance;
         }
     }
 }

@@ -17,7 +17,7 @@ using PowerPoint = Microsoft.Office.Interop.PowerPoint;
 /// <summary>
 /// Export slides or selected figures as vector PDF/SVG/EMF/EPS or high-DPI images.
 /// </summary>
-/// V 8.2.0 — native Fluent 4-group layout + unified GDI+ icon system
+/// V 8.2.1 — native Fluent 4-group layout + audit fixes & 24bpp RGB TIFF
 namespace ExportSlidesWithDPIDoing
 {
     public partial class Ribbon1
@@ -103,6 +103,12 @@ namespace ExportSlidesWithDPIDoing
 
         private void DisposeButtonIcons()
         {
+            if (app != null)
+            {
+                try { app.PresentationBeforeClose -= App_PresentationBeforeClose; }
+                catch { }
+            }
+
             RibbonButton[] buttons = { button2, button6, button5, buttonInspect, buttonOpenFolder, buttonGroupExportPreview, buttonLocateExport, buttonViewExportReport, buttonNamingRules, button4, button3 };
             foreach (RibbonButton button in buttons)
             {
@@ -153,7 +159,7 @@ namespace ExportSlidesWithDPIDoing
                 buttonOpenFolder.Image = FluentIconRenderer.CreateOpenFolderIcon();
                 buttonGroupExportPreview.Image = FluentIconRenderer.CreatePreviewIcon();
                 buttonLocateExport.Image = FluentIconRenderer.CreateLocateIcon();
-                buttonViewExportReport.Image = FluentIconRenderer.CreateNamingIcon();
+                buttonViewExportReport.Image = FluentIconRenderer.CreateReportIcon();
                 buttonNamingRules.Image = FluentIconRenderer.CreateNamingIcon();
                 menuMarginUnit.Image = FluentIconRenderer.CreateMarginUnitIcon();
                 button4.Image = FluentIconRenderer.CreateGuideIcon();
@@ -810,8 +816,6 @@ namespace ExportSlidesWithDPIDoing
             bool exportSucceeded = false;
             exportCompletionMessage = null;
             omittedPageNote = null;
-            lastExportedFile = null;
-            lastExportReport = null;
             claimedOutputPaths.Clear();
             try
             {
@@ -835,11 +839,13 @@ namespace ExportSlidesWithDPIDoing
 
                 if (runOptions.ExportSelectionOnly)
                 {
-                    isExporting = true;
-                    SetExportControlsEnabled(false);
-
                     using (var selScope = SlideSelectionScope.CreateFromActiveSelection(app, pres))
                     {
+                        lastExportedFile = null;
+                        lastExportReport = null;
+                        isExporting = true;
+                        SetExportControlsEnabled(false);
+
                         selectedPages = new List<int> { selScope.SlideIndex };
                         runOptions.CropWhiteSpace = true;
                         runOptions.PdfSplitPerSlide = true;
@@ -858,17 +864,19 @@ namespace ExportSlidesWithDPIDoing
                         totalSlideCount,
                         GetCurrentActiveSlideIndex,
                         out omittedTokens);
+                    if (selectedPages.Count == 0)
+                        throw new InvalidOperationException("未解析到可导出的有效幻灯片页码，请检查页码范围。");
+
+                    lastExportedFile = null;
+                    lastExportReport = null;
                     if (omittedTokens != null && omittedTokens.Count > 0)
                         omittedPageNote = "已忽略超出范围的页码：" + string.Join("、", omittedTokens.ToArray());
-
-                    if (selectedPages.Count == 0)
-                        throw new InvalidOperationException("没有有效的幻灯片可导出，请检查页码范围。");
 
                     bool isMergedMultiPagePdf = IsPdfFormat() && !options.PdfSplitPerSlide;
                     if (!string.IsNullOrEmpty(selectedExportFileName) && selectedPages.Count > 1 && !isMergedMultiPagePdf)
                     {
                         throw new InvalidOperationException(
-                            "“另存为”一次只能保存为单个文件（单页，或合并的多页 PDF）；多页拆分导出请直接点击“导出”。");
+                            "“另存导出”一次只能保存为单个文件（单页，或合并的多页 PDF）；多页拆分导出请直接点击“立即导出”。");
                     }
 
                     isExporting = true;
@@ -1654,8 +1662,8 @@ namespace ExportSlidesWithDPIDoing
             if (button5 != null)
             {
                 button5.SuperTip = string.IsNullOrWhiteSpace(options.OutputFolder)
-                    ? "选择「导出」和「另存为」共用的文件夹。\n未设置时，两者都使用文稿旁 ExportedFigures。"
-                    : ("「导出」和「另存为」共用此文件夹。\n当前位置：" + options.OutputFolder);
+                    ? "选择「立即导出」和「另存导出」共用的文件夹。\n未设置时，两者都使用文稿旁 ExportedFigures。"
+                    : ("「立即导出」和「另存导出」共用此文件夹。\n当前位置：" + options.OutputFolder);
             }
 
             if (button2 != null)
@@ -1680,8 +1688,8 @@ namespace ExportSlidesWithDPIDoing
             if (button6 != null)
             {
                 button6.SuperTip = string.IsNullOrWhiteSpace(options.OutputFolder)
-                    ? "在与「导出」相同的目录中命名并导出。\n未选择文件夹时，使用文稿旁 ExportedFigures。"
-                    : ("在与「导出」相同的目录中命名并导出。\n当前位置：" + options.OutputFolder);
+                    ? "在与「立即导出」相同的目录中命名并导出。\n未选择目录时，使用文稿旁 ExportedFigures。"
+                    : ("在与「立即导出」相同的目录中命名并导出。\n当前位置：" + options.OutputFolder);
             }
         }
 
@@ -1951,52 +1959,6 @@ namespace ExportSlidesWithDPIDoing
             }
         }
 
-        private void ButtonCopyExportPath_Click(object sender, RibbonControlEventArgs e)
-        {
-            string path = lastExportedFile;
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
-            {
-                lastExportedFile = null;
-                SetExportControlsEnabled(!isExporting);
-                SetStatusBar("找不到最近导出的文件，无法复制路径。");
-                return;
-            }
-
-            try
-            {
-                Clipboard.SetText(path);
-                SetStatusBar("已复制文件路径：" + path);
-            }
-            catch (Exception ex)
-            {
-                SetStatusBar("复制文件路径失败：" + ex.Message);
-            }
-        }
-
-        private void ButtonCopyExportFile_Click(object sender, RibbonControlEventArgs e)
-        {
-            string path = lastExportedFile;
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
-            {
-                lastExportedFile = null;
-                SetExportControlsEnabled(!isExporting);
-                SetStatusBar("找不到最近导出的文件，无法复制文件。");
-                return;
-            }
-
-            try
-            {
-                var files = new System.Collections.Specialized.StringCollection();
-                files.Add(path);
-                Clipboard.SetFileDropList(files);
-                SetStatusBar("已复制文件到剪贴板：" + Path.GetFileName(path));
-            }
-            catch (Exception ex)
-            {
-                SetStatusBar("复制文件失败：" + ex.Message);
-            }
-        }
-
         private void ButtonViewExportReport_Click(object sender, RibbonControlEventArgs e)
         {
             if (lastExportReport == null)
@@ -2185,7 +2147,7 @@ namespace ExportSlidesWithDPIDoing
                 if (!string.IsNullOrEmpty(selectedFolder))
                 {
                     CommitSharedOutputFolder(selectedFolder);
-                    SetStatusBar("导出目录已更新，「导出」和「另存为」将使用：" + selectedFolder);
+                    SetStatusBar("导出目录已更新，「立即导出」和「另存导出」将使用：" + selectedFolder);
                 }
             }
             catch (Exception ex)
@@ -2347,11 +2309,38 @@ namespace ExportSlidesWithDPIDoing
             }
 
             PowerPoint.Presentation pres = null;
+            PowerPoint.Slides slides = null;
             try
             {
+                SyncAndValidateControlsBeforeExport();
+
                 pres = GetActivePresentationOrNull();
                 if (pres == null)
                     throw new InvalidOperationException("当前没有打开的演示文稿。");
+
+                if (options.ExportSelectionOnly)
+                {
+                    SlideSelectionScope.EnsureActiveSelectionPresent(app);
+                }
+                else
+                {
+                    slides = pres.Slides;
+                    List<int> plannedPages = PageRangeParser.Parse(
+                        options.PageRangeText,
+                        slides.Count,
+                        GetCurrentActiveSlideIndex);
+                    if (plannedPages.Count == 0)
+                        throw new InvalidOperationException("未解析到可导出的有效幻灯片页码，请检查页码范围。");
+
+                    bool isMergedMultiPagePdf = IsPdfFormat() && !options.PdfSplitPerSlide;
+                    if (plannedPages.Count > 1 && !isMergedMultiPagePdf)
+                    {
+                        throw new InvalidOperationException(
+                            "“另存导出”一次只能保存为单个文件（单页，或合并的多页 PDF）；多页拆分导出请直接点击“立即导出”。");
+                    }
+                    OutputFileService.ReleaseComObject(slides);
+                    slides = null;
+                }
 
                 string sharedFolder = ResolveSharedOutputFolder(pres, announceAutoFolder: false);
 
@@ -2484,15 +2473,23 @@ namespace ExportSlidesWithDPIDoing
             }
             catch (Exception ex)
             {
-                ShowMessageBox(
-                    text: string.Format("选择路径时发生错误：{0}\n请重试", ex.Message),
-                    caption: "错误",
-                    buttons: MessageBoxButtons.OK,
-                    icon: MessageBoxIcon.Error
-                );
+                if (IsSoftExportException(ex) || ex.Message.IndexOf("框选要导出的图形", StringComparison.Ordinal) >= 0 || ex.Message.IndexOf("有效幻灯片页码", StringComparison.Ordinal) >= 0)
+                {
+                    SetStatusBar(ex.Message);
+                }
+                else
+                {
+                    ShowMessageBox(
+                        text: string.Format("选择路径时发生错误：{0}\n请重试", ex.Message),
+                        caption: "错误",
+                        buttons: MessageBoxButtons.OK,
+                        icon: MessageBoxIcon.Error
+                    );
+                }
             }
             finally
             {
+                OutputFileService.ReleaseComObject(slides);
                 OutputFileService.ReleaseComObject(pres);
             }
         }
