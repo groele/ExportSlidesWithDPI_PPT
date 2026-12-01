@@ -7,7 +7,7 @@ using Microsoft.Win32;
 
 internal static class Setup
 {
-    private const string Version = "8.1.0";
+    private const string Version = "8.1.1";
     private const string AddInName = "ExportSlidesWithDPI";
     private const string LegacyAddInName = "ExportSlidesWithDPIDoing";
     private const string FriendlyName = "ExportSlidesWithDPI — 幻灯片科研导出";

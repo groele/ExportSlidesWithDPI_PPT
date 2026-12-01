@@ -35,7 +35,7 @@
     <PublishUrl />
     <InstallUrl />
     <TargetCulture>zh-chs</TargetCulture>
-    <ApplicationVersion>8.1.0.0</ApplicationVersion>
+    <ApplicationVersion>8.1.1.0</ApplicationVersion>
     <AutoIncrementApplicationRevision>false</AutoIncrementApplicationRevision>
     <UpdateEnabled>true</UpdateEnabled>
     <UpdateInterval>7</UpdateInterval>
@@ -232,6 +232,7 @@
     <Compile Include="Services\VectorTranscodeService.cs" />
     <Compile Include="UI\FluentIconRenderer.cs" />
     <Compile Include="UI\OfficeDialogs.cs" />
+    <Compile Include="UI\SaveAsFileDialog.cs" />
     <Compile Include="Properties\AssemblyInfo.cs">
       <SubType>Code</SubType>
     </Compile>

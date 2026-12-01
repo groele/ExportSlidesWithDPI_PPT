@@ -17,7 +17,7 @@ using PowerPoint = Microsoft.Office.Interop.PowerPoint;
 /// <summary>
 /// Export slides or selected figures as vector PDF/SVG/EMF/EPS or high-DPI images.
 /// </summary>
-/// V 8.1.0 — native Fluent layout + low-interruption export UX
+/// V 8.1.1 — native Fluent layout + low-interruption export UX
 namespace ExportSlidesWithDPIDoing
 {
     public partial class Ribbon1
@@ -2348,39 +2348,30 @@ namespace ExportSlidesWithDPIDoing
 
                 string sharedFolder = ResolveSharedOutputFolder(pres, announceAutoFolder: false);
 
-                using (var saveDialog = new SaveFileDialog())
+                string ext = (options.Format ?? "pdf").Trim().ToLowerInvariant();
+                if (!IsSupportedFormat(ext))
+                    ext = "pdf";
+
+                // SetFolder forces the shared export directory over PowerPoint's last-visited
+                // folder. SetFileName receives only the suggested name, so the edit box does
+                // not show the full path.
+                IntPtr owner = IntPtr.Zero;
+                try
                 {
-                    saveDialog.Title = "另存为";
-                    saveDialog.Filter =
-                        "PDF 矢量文件|*.pdf|SVG 矢量图|*.svg|EMF 矢量图|*.emf|EPS 矢量图|*.eps|TIFF 图片|*.tif|PNG 图片|*.png|JPEG 图片|*.jpg|BMP 图片|*.bmp|所有文件|*.*";
+                    if (app != null)
+                        owner = new IntPtr(app.HWND);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine("Save As owner window unavailable: " + ex.Message);
+                }
 
-                    string ext = (options.Format ?? "pdf").Trim().ToLowerInvariant();
-                    if (!IsSupportedFormat(ext))
-                        ext = "pdf";
+                string selectedFullPath;
+                if (!SaveAsFileDialog.TryShow(owner, sharedFolder, SuggestDefaultSaveAsFileName(ext), ext, out selectedFullPath))
+                    return;
 
-                    // A full path is required. SaveFileDialog otherwise reopens its own last directory
-                    // and ignores the folder shared with Export.
-                    saveDialog.InitialDirectory = sharedFolder;
-                    saveDialog.RestoreDirectory = true;
-                    saveDialog.FileName = Path.Combine(sharedFolder, SuggestDefaultSaveAsFileName(ext));
-                    switch (ext)
-                    {
-                        case "pdf": saveDialog.FilterIndex = 1; break;
-                        case "svg": saveDialog.FilterIndex = 2; break;
-                        case "emf": saveDialog.FilterIndex = 3; break;
-                        case "eps": saveDialog.FilterIndex = 4; break;
-                        case "tif": saveDialog.FilterIndex = 5; break;
-                        case "png": saveDialog.FilterIndex = 6; break;
-                        case "jpg": saveDialog.FilterIndex = 7; break;
-                        case "bmp": saveDialog.FilterIndex = 8; break;
-                        default: saveDialog.FilterIndex = 1; break;
-                    }
-
-                    if (saveDialog.ShowDialog() != DialogResult.OK)
-                        return;
-
-                    string selectedPath = Path.GetDirectoryName(saveDialog.FileName);
-                    string selectedFileName = Path.GetFileName(saveDialog.FileName);
+                string selectedPath = Path.GetDirectoryName(selectedFullPath);
+                string selectedFileName = Path.GetFileName(selectedFullPath);
 
                     if (string.IsNullOrEmpty(selectedPath))
                     {
@@ -2483,7 +2474,6 @@ namespace ExportSlidesWithDPIDoing
                     OutputFileService.ReleaseComObject(pres);
                     pres = null;
                     Button2_Click(sender, e);
-                }
             }
             catch (Exception ex)
             {
