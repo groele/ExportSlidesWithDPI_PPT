@@ -226,6 +226,16 @@
     <Compile Include="Services\FileNameTemplateService.cs" />
     <Compile Include="Services\ImageExportService.cs" />
     <Compile Include="Services\OutputFileService.cs" />
+    <Compile Include="Services\PageSelection.cs" />
+    <Compile Include="UI\PagePicker.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\ExportPreviewDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Ribbon1.Range.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Services\PageRangeParser.cs" />
     <Compile Include="Services\SettingsService.cs" />
     <Compile Include="Services\SlideSelectionScope.cs" />

@@ -758,6 +758,23 @@ namespace ExportSlidesWithDPIDoing.UI
         /// <summary>
         /// 32x32: Clean export report icon (document + emerald green status badge).
         /// </summary>
+        public static Bitmap CreatePresetIcon()
+        {
+            var bmp = CreateCanvas(32);
+            using (var g = CreateHighQualityGraphics(bmp))
+            using (var pen = CreateRoundedPen(NeutralSlate, 1.8f))
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    int y = 7 + i * 9, x = i == 1 ? 21 : 10;
+                    g.DrawLine(pen, 3, y, 29, y);
+                    g.FillEllipse(Brushes.White, x - 3, y - 3, 6, 6);
+                    g.DrawEllipse(pen, x - 3, y - 3, 6, 6);
+                }
+            }
+            return bmp;
+        }
+
         public static Bitmap CreateReportIcon()
         {
             Bitmap bmp = CreateCanvas(32);

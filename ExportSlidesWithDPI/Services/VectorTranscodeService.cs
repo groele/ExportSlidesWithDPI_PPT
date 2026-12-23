@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Xml.Linq;
@@ -16,6 +17,25 @@ namespace ExportSlidesWithDPIDoing.Services
     public static class VectorTranscodeService
     {
         private const int ProcessTimeoutMs = 60000;
+
+        public static void ConvertPdfToOutlinedSvg(string pdf, string output, string tool, NormalizedRect bounds, double margin, bool crop)
+        {
+            if (string.IsNullOrEmpty(tool)) throw new InvalidOperationException("文字转轮廓需要 Poppler，请安装 pdftocairo 或选择本地字体。");
+            string temp = OutputFileService.CreateStagingPath(output);
+            try
+            {
+                RunHiddenProcess(tool, string.Format("-svg -f 1 -l 1 \"{0}\" \"{1}\"", pdf, temp));
+                OutputFileService.VerifyOutputFile(temp);
+                string xml = File.ReadAllText(temp);
+                var doc = XDocument.Parse(xml);
+                if (doc.Root == null || doc.Root.Name.LocalName != "svg" || doc.Descendants(doc.Root.Name.Namespace + "text").Any())
+                    throw new InvalidOperationException("未能将所有 SVG 文字转换为路径。");
+                if (crop && !bounds.IsEmpty)
+                    File.WriteAllText(temp, ApplyCropToSvgMarkup(xml, bounds, margin), new UTF8Encoding(false));
+                OutputFileService.CommitOutput(temp, output);
+            }
+            finally { OutputFileService.SafeDelete(temp); }
+        }
 
         /// <summary>
         /// Converts a single-page vector PDF to SVG out-of-the-box using pure managed PdfToSvg.NET
@@ -182,9 +202,20 @@ namespace ExportSlidesWithDPIDoing.Services
             }
         }
 
-        public static string DiscoverEpsTranscoderPath(string customToolPath = null)
+        public static string DiscoverEpsTranscoderPath(string customToolPath = null, string engine = "自动选择")
         {
-            if (!string.IsNullOrWhiteSpace(customToolPath) && File.Exists(customToolPath))
+            Func<string, bool> matches = path =>
+            {
+                string file = Path.GetFileName(path).ToLowerInvariant();
+                switch (engine)
+                {
+                    case "Poppler": return file == "pdftocairo.exe";
+                    case "Inkscape": return file == "inkscape.exe";
+                    case "Ghostscript": return file == "gswin32c.exe" || file == "gswin64c.exe";
+                    default: return true;
+                }
+            };
+            if (!string.IsNullOrWhiteSpace(customToolPath) && matches(customToolPath) && File.Exists(customToolPath))
                 return customToolPath;
 
             // Check real VSTO installation directories (including Assembly.CodeBase before CLR Shadow Copy)
@@ -192,7 +223,8 @@ namespace ExportSlidesWithDPIDoing.Services
             {
                 Path.Combine("tools", "pdftocairo.exe"),
                 Path.Combine("tools", "gswin64c.exe"),
-                Path.Combine("tools", "gswin32c.exe")
+                Path.Combine("tools", "gswin32c.exe"),
+                Path.Combine("tools", "inkscape.exe")
             };
 
             foreach (string baseDir in GetCandidateAddInDirectories())
@@ -200,7 +232,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 foreach (string rel in bundledRelatives)
                 {
                     string candidate = Path.Combine(baseDir, rel);
-                    if (File.Exists(candidate))
+                    if (matches(candidate) && File.Exists(candidate))
                         return candidate;
                 }
             }
@@ -208,6 +240,7 @@ namespace ExportSlidesWithDPIDoing.Services
             string[] pathTools = { "pdftocairo.exe", "gswin64c.exe", "gswin32c.exe", "inkscape.exe" };
             foreach (string exe in pathTools)
             {
+                if (!matches(exe)) continue;
                 string found = FindExecutableOnPath(exe);
                 if (!string.IsNullOrEmpty(found))
                     return found;
@@ -215,7 +248,7 @@ namespace ExportSlidesWithDPIDoing.Services
 
             foreach (string candidate in GetCommonInstallPaths())
             {
-                if (!string.IsNullOrEmpty(candidate) && File.Exists(candidate))
+                if (!string.IsNullOrEmpty(candidate) && matches(candidate) && File.Exists(candidate))
                     return candidate;
             }
 

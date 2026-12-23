@@ -40,7 +40,6 @@ namespace ExportSlidesWithDPIDoing
         private string exportCompletionMessage;
         private string lastExportedFile;
         private ExportReport lastExportReport;
-        private string omittedPageNote;
         private readonly HashSet<string> claimedOutputPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         #region Ribbon 初始化
@@ -50,7 +49,6 @@ namespace ExportSlidesWithDPIDoing
             try
             {
                 app = Globals.ThisAddIn.Application;
-                app.PresentationBeforeClose += App_PresentationBeforeClose;
 
                 options = SettingsService.Load() ?? new ExportOptions();
                 if (!IsSupportedFormat(options.Format))
@@ -62,6 +60,10 @@ namespace ExportSlidesWithDPIDoing
 
                 InitializeControls();
                 BindEvents();
+                app.PresentationBeforeClose += App_PresentationBeforeClose;
+                app.WindowSelectionChange += SelectionChanged;
+                app.WindowActivate += WindowActivated;
+                app.PresentationNewSlide += NewSlide;
             }
             catch (Exception ex)
             {
@@ -105,7 +107,13 @@ namespace ExportSlidesWithDPIDoing
         {
             if (app != null)
             {
-                try { app.PresentationBeforeClose -= App_PresentationBeforeClose; }
+                try
+                {
+                    app.PresentationBeforeClose -= App_PresentationBeforeClose;
+                    app.WindowSelectionChange -= SelectionChanged;
+                    app.WindowActivate -= WindowActivated;
+                    app.PresentationNewSlide -= NewSlide;
+                }
                 catch { }
             }
 
@@ -120,7 +128,7 @@ namespace ExportSlidesWithDPIDoing
                 }
             }
 
-            RibbonMenu[] menus = { menuMarginUnit, menuHelp };
+            RibbonMenu[] menus = { scopeMenu, presets, menuHelp };
             foreach (RibbonMenu menu in menus)
             {
                 if (menu != null && menu.Image != null)
@@ -131,7 +139,7 @@ namespace ExportSlidesWithDPIDoing
                 }
             }
 
-            RibbonComboBox[] combos = { comboBox2, comboBox1, comboScope, editBox1, comboCrop, editBox2 };
+            RibbonComboBox[] combos = { comboBox2, comboBox1, comboCrop, editBox2 };
             foreach (RibbonComboBox combo in combos)
             {
                 if (combo != null && combo.Image != null)
@@ -149,27 +157,24 @@ namespace ExportSlidesWithDPIDoing
             try
             {
                 // Unified Fluent GDI+ icon family: 64x64 for large buttons, 32x32 for small controls & field labels.
-                DisposeButtonIcons();
                 button5.Image = FluentIconRenderer.CreateFolderIcon();
                 button2.Image = FluentIconRenderer.CreateExportIcon();
                 button6.Image = FluentIconRenderer.CreateSaveAsIcon();
                 buttonInspect.Image = FluentIconRenderer.CreateInspectRulerIcon();
-                menuHelp.Image = FluentIconRenderer.CreateHelpLargeIcon();
+                menuHelp.Image = FluentIconRenderer.CreateGuideIcon();
 
                 buttonOpenFolder.Image = FluentIconRenderer.CreateOpenFolderIcon();
                 buttonGroupExportPreview.Image = FluentIconRenderer.CreatePreviewIcon();
                 buttonLocateExport.Image = FluentIconRenderer.CreateLocateIcon();
                 buttonViewExportReport.Image = FluentIconRenderer.CreateReportIcon();
                 buttonNamingRules.Image = FluentIconRenderer.CreateNamingIcon();
-                menuMarginUnit.Image = FluentIconRenderer.CreateMarginUnitIcon();
+                presets.Image = FluentIconRenderer.CreatePresetIcon();
                 button4.Image = FluentIconRenderer.CreateGuideIcon();
                 button3.Image = FluentIconRenderer.CreateAboutIcon();
 
                 comboBox2.Image = FluentIconRenderer.CreateFormatFieldIcon();
                 comboBox1.Image = FluentIconRenderer.CreateDpiFieldIcon();
-                if (comboScope != null)
-                    comboScope.Image = FluentIconRenderer.CreateScopeFieldIcon();
-                editBox1.Image = FluentIconRenderer.CreatePageFieldIcon();
+                scopeMenu.Image = FluentIconRenderer.CreateScopeFieldIcon();
                 if (comboCrop != null)
                     comboCrop.Image = FluentIconRenderer.CreateCropFieldIcon();
                 if (editBox2 != null)
@@ -193,46 +198,12 @@ namespace ExportSlidesWithDPIDoing
                 }
                 comboBox1.Text = options.Dpi + " DPI";
 
-                const string outputBoxWidth = "WWWWWWW";
+                const string outputBoxWidth = "WWWWWWWW";
                 comboBox2.SizeString = outputBoxWidth;
                 comboBox1.SizeString = outputBoxWidth;
-                editBox1.Items.Clear();
-                foreach (string preset in new[] { "0", "all" })
-                {
-                    var pageItem = Factory.CreateRibbonDropDownItem();
-                    pageItem.Label = preset;
-                    editBox1.Items.Add(pageItem);
-                }
-                editBox1.SizeString = outputBoxWidth;
-
                 if (checkBoxGrayscale != null)
                 {
                     checkBoxGrayscale.Checked = options.Grayscale;
-                }
-
-                if (checkBoxTimestamp != null)
-                {
-                    checkBoxTimestamp.Checked = options.AppendTimestamp;
-                }
-
-                editBox1.Text = options.PageRangeText;
-
-                if (comboScope != null)
-                {
-                    comboScope.Items.Clear();
-                    foreach (string scopeLabel in new[] { ScopePageRangeLabel, ScopeSelectionLabel })
-                    {
-                        var scopeItem = Factory.CreateRibbonDropDownItem();
-                        scopeItem.Label = scopeLabel;
-                        comboScope.Items.Add(scopeItem);
-                    }
-                    comboScope.SizeString = outputBoxWidth;
-                    comboScope.Text = FormatScopeMode(options.ExportSelectionOnly);
-                }
-
-                if (checkBoxSplitPdf != null)
-                {
-                    checkBoxSplitPdf.Checked = options.PdfSplitPerSlide;
                 }
 
                 if (comboCrop != null)
@@ -250,12 +221,13 @@ namespace ExportSlidesWithDPIDoing
 
                 if (editBox2 != null)
                 {
-                    editBox2.SizeString = outputBoxWidth;
+                    editBox2.SizeString = "WWWW";
                     PopulateMarginPresets();
                     RefreshMarginDisplay(false);
                 }
 
                 SyncMarginUnitMenuChecks();
+                RefreshMarginHint();
 
                 if (checkBoxTransparent != null)
                 {
@@ -290,14 +262,16 @@ namespace ExportSlidesWithDPIDoing
             this.comboBox1.TextChanged += ComboBox1_TextChanged;
             if (this.checkBoxGrayscale != null)
                 this.checkBoxGrayscale.Click += CheckBoxGrayscale_Click;
-            if (this.checkBoxTimestamp != null)
-                this.checkBoxTimestamp.Click += CheckBoxTimestamp_Click;
-
-            this.editBox1.TextChanged += EditBox_TextChanged;
-            if (this.comboScope != null)
-                this.comboScope.TextChanged += ComboScope_TextChanged;
-            if (this.checkBoxSplitPdf != null)
-                this.checkBoxSplitPdf.Click += CheckBoxSplitPdf_Click;
+            currentSlide.Click += (s, e) => ChangeRange("0", false);
+            allSlides.Click += (s, e) => ChangeRange("all", false);
+            selectedShapes.Click += (s, e) => ChangeRange(options.PageRangeText, true);
+            chooseSlides.Click += (s, e) => ChoosePages();
+            formatMode.SelectionChanged += FormatModeChanged;
+            imageMode.SelectionChanged += ImageModeChanged;
+            paperPreset.Click += (s, e) => ApplyPreset(0);
+            linePreset.Click += (s, e) => ApplyPreset(1);
+            alphaPreset.Click += (s, e) => ApplyPreset(2);
+            deckPreset.Click += (s, e) => ApplyPreset(3);
 
             if (this.comboCrop != null)
                 this.comboCrop.TextChanged += ComboCrop_TextChanged;
@@ -447,43 +421,8 @@ namespace ExportSlidesWithDPIDoing
                 return;
 
             options.Grayscale = checkBoxGrayscale.Checked;
+            if (options.Grayscale) options.TransparentBackground = checkBoxTransparent.Checked = false;
             UpdateFormatDependentControls(!isExporting);
-            SettingsService.Save(options);
-        }
-
-        private void CheckBoxTimestamp_Click(object sender, RibbonControlEventArgs e)
-        {
-            if (isInitializing || checkBoxTimestamp == null)
-                return;
-
-            options.AppendTimestamp = checkBoxTimestamp.Checked;
-            SettingsService.Save(options);
-        }
-
-        private void EditBox_TextChanged(object sender, RibbonControlEventArgs e)
-        {
-            if (isInitializing)
-                return;
-
-            string fallback = PageRangeParser.Validate(options.PageRangeText) ? options.PageRangeText : "0";
-            string input = (editBox1.Text ?? string.Empty).Trim().ToLowerInvariant();
-            if (string.IsNullOrEmpty(input))
-            {
-                editBox1.Text = "0";
-                options.PageRangeText = "0";
-                SettingsService.Save(options);
-                return;
-            }
-
-            if (!PageRangeParser.Validate(input))
-            {
-                editBox1.Text = fallback;
-                options.PageRangeText = fallback;
-                SetStatusBar("页码格式无效，示例：0 / all / 1-3,5");
-                return;
-            }
-
-            options.PageRangeText = input;
             SettingsService.Save(options);
         }
 
@@ -531,46 +470,6 @@ namespace ExportSlidesWithDPIDoing
 
             cropWhiteSpace = true;
             return false;
-        }
-
-        private void ComboScope_TextChanged(object sender, RibbonControlEventArgs e)
-        {
-            if (isInitializing || comboScope == null)
-                return;
-
-            bool selectionOnly;
-            if (TryParseScopeMode(comboScope.Text, out selectionOnly))
-            {
-                options.ExportSelectionOnly = selectionOnly;
-                string canonical = FormatScopeMode(selectionOnly);
-                if (!string.Equals(comboScope.Text, canonical, StringComparison.Ordinal))
-                {
-                    isInitializing = true;
-                    try
-                    {
-                        comboScope.Text = canonical;
-                    }
-                    finally
-                    {
-                        isInitializing = false;
-                    }
-                }
-                UpdateFormatDependentControls(!isExporting);
-                SettingsService.Save(options);
-            }
-            else
-            {
-                isInitializing = true;
-                try
-                {
-                    comboScope.Text = FormatScopeMode(options.ExportSelectionOnly);
-                }
-                finally
-                {
-                    isInitializing = false;
-                }
-                SetStatusBar("导出对象仅支持「按页码范围」或「仅选中图形」");
-            }
         }
 
         private void ComboCrop_TextChanged(object sender, RibbonControlEventArgs e)
@@ -706,21 +605,12 @@ namespace ExportSlidesWithDPIDoing
             }
         }
 
-        private void CheckBoxSplitPdf_Click(object sender, RibbonControlEventArgs e)
-        {
-            if (isInitializing || checkBoxSplitPdf == null)
-                return;
-
-            options.PdfSplitPerSlide = checkBoxSplitPdf.Checked;
-            SettingsService.Save(options);
-        }
-
         private void CheckBoxTransparent_Click(object sender, RibbonControlEventArgs e)
         {
             if (isInitializing || checkBoxTransparent == null)
                 return;
 
-            options.TransparentBackground = checkBoxTransparent.Checked;
+            options.TransparentBackground = !options.Grayscale && checkBoxTransparent.Checked;
             SettingsService.Save(options);
         }
 
@@ -765,19 +655,6 @@ namespace ExportSlidesWithDPIDoing
             if (checkBoxGrayscale != null)
                 options.Grayscale = checkBoxGrayscale.Checked;
 
-            if (checkBoxTimestamp != null)
-                options.AppendTimestamp = checkBoxTimestamp.Checked;
-
-            if (comboScope != null)
-            {
-                bool parsedScope;
-                if (TryParseScopeMode(comboScope.Text, out parsedScope))
-                    options.ExportSelectionOnly = parsedScope;
-            }
-
-            if (!options.ExportSelectionOnly)
-                ReadPageRangeFromControls();
-
             if (comboCrop != null && !options.ExportSelectionOnly)
             {
                 bool parsedCrop;
@@ -794,8 +671,6 @@ namespace ExportSlidesWithDPIDoing
                 RefreshMarginDisplay(false);
             }
 
-            if (checkBoxSplitPdf != null)
-                options.PdfSplitPerSlide = checkBoxSplitPdf.Checked;
             if (checkBoxTransparent != null)
                 options.TransparentBackground = checkBoxTransparent.Checked;
 
@@ -815,7 +690,6 @@ namespace ExportSlidesWithDPIDoing
             PowerPoint.Slides slides = null;
             bool exportSucceeded = false;
             exportCompletionMessage = null;
-            omittedPageNote = null;
             claimedOutputPaths.Clear();
             try
             {
@@ -826,6 +700,7 @@ namespace ExportSlidesWithDPIDoing
                     throw new InvalidOperationException("当前没有打开的演示文稿。");
 
                 // Auto-pick ExportedFigures next to the deck (or Documents) — no folder dialog on Export.
+                ValidateCanvas(pres, options);
                 EnsureOutputFolderReady(pres, allowPickerFallback: true);
 
                 ExportOptions runOptions = options.Clone();
@@ -841,8 +716,6 @@ namespace ExportSlidesWithDPIDoing
                 {
                     using (var selScope = SlideSelectionScope.CreateFromActiveSelection(app, pres))
                     {
-                        lastExportedFile = null;
-                        lastExportReport = null;
                         isExporting = true;
                         SetExportControlsEnabled(false);
 
@@ -856,21 +729,8 @@ namespace ExportSlidesWithDPIDoing
                 else
                 {
                     slides = pres.Slides;
-                    int totalSlideCount = slides.Count;
 
-                    List<string> omittedTokens;
-                    selectedPages = PageRangeParser.Parse(
-                        options.PageRangeText,
-                        totalSlideCount,
-                        GetCurrentActiveSlideIndex,
-                        out omittedTokens);
-                    if (selectedPages.Count == 0)
-                        throw new InvalidOperationException("未解析到可导出的有效幻灯片页码，请检查页码范围。");
-
-                    lastExportedFile = null;
-                    lastExportReport = null;
-                    if (omittedTokens != null && omittedTokens.Count > 0)
-                        omittedPageNote = "已忽略超出范围的页码：" + string.Join("、", omittedTokens.ToArray());
+                    selectedPages = ResolvePages(slides.Count);
 
                     bool isMergedMultiPagePdf = IsPdfFormat() && !options.PdfSplitPerSlide;
                     if (!string.IsNullOrEmpty(selectedExportFileName) && selectedPages.Count > 1 && !isMergedMultiPagePdf)
@@ -1051,7 +911,7 @@ namespace ExportSlidesWithDPIDoing
 
         private void ExportPdfSlides(PowerPoint.Presentation pres, IList<int> pages, ExportOptions runOptions)
         {
-            string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            string timestamp = previewTimestamp ?? DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
             string presName = pres.Name;
 
             progressForm = new ProgressForm { TotalSlides = pages.Count };
@@ -1169,7 +1029,11 @@ namespace ExportSlidesWithDPIDoing
 
         private void ExportSvgSlides(PowerPoint.Presentation pres, IList<int> pages, ExportOptions runOptions)
         {
-            string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            string outlineTool = runOptions.SvgOutline
+                ? VectorTranscodeService.DiscoverEpsTranscoderPath(runOptions.CustomTranscoderPath, "Poppler") : null;
+            if (runOptions.SvgOutline && string.IsNullOrEmpty(outlineTool))
+                throw new InvalidOperationException("文字转轮廓需要 Poppler 的 pdftocairo。请安装后重试，或切换到本地字体。");
+            string timestamp = previewTimestamp ?? DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
             string presName = pres.Name;
 
             progressForm = new ProgressForm { TotalSlides = pages.Count };
@@ -1220,12 +1084,13 @@ namespace ExportSlidesWithDPIDoing
                             out needsExternalCrop);
 
                         fullPath = OutputFileService.WriteWithPolicy(fullPath, runOptions.OverwritePolicy, claimedOutputPaths,
-                            target => VectorTranscodeService.ConvertPdfToSvgBuiltIn(
-                                tempVectorPdf.Path,
-                                target,
-                                bounds,
-                                runOptions.MarginPoints,
-                                needsExternalCrop));
+                            target =>
+                            {
+                                if (runOptions.SvgOutline)
+                                    VectorTranscodeService.ConvertPdfToOutlinedSvg(tempVectorPdf.Path, target, outlineTool, bounds, runOptions.MarginPoints, needsExternalCrop);
+                                else
+                                    VectorTranscodeService.ConvertPdfToSvgBuiltIn(tempVectorPdf.Path, target, bounds, runOptions.MarginPoints, needsExternalCrop);
+                            });
                     }
                     if (fullPath == null)
                     {
@@ -1243,7 +1108,7 @@ namespace ExportSlidesWithDPIDoing
                         OutputPath = fullPath,
                         Format = "svg",
                         Status = ExportPageStatus.SuccessVector,
-                        ModeDescription = "真矢量 SVG"
+                        ModeDescription = runOptions.SvgOutline ? "SVG 文字转轮廓" : "SVG 本地字体"
                     });
                 }
                 catch (ExportCancelledException)
@@ -1279,7 +1144,7 @@ namespace ExportSlidesWithDPIDoing
 
         private void ExportEmfSlides(PowerPoint.Presentation pres, IList<int> pages, ExportOptions runOptions)
         {
-            string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            string timestamp = previewTimestamp ?? DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
             string presName = pres.Name;
 
             progressForm = new ProgressForm { TotalSlides = pages.Count };
@@ -1370,17 +1235,12 @@ namespace ExportSlidesWithDPIDoing
 
         private void ExportEpsSlides(PowerPoint.Presentation pres, IList<int> pages, ExportOptions runOptions)
         {
-            // Fail fast before rendering PDFs if no EPS PostScript transcoder is available.
-            if (string.IsNullOrEmpty(VectorTranscodeService.DiscoverEpsTranscoderPath(runOptions.CustomTranscoderPath)))
-            {
-                using (var dummy = new OutputFileService.TempFile("pdf"))
-                {
-                    File.WriteAllBytes(dummy.Path, new byte[] { 0x25 });
-                    VectorTranscodeService.TranscodePdfToEps(dummy.Path, dummy.Path + ".eps", false, false, runOptions.CustomTranscoderPath);
-                }
-            }
+            // Resolve the chosen engine once per batch.
+            runOptions.CustomTranscoderPath = VectorTranscodeService.DiscoverEpsTranscoderPath(runOptions.CustomTranscoderPath, runOptions.EpsEngine);
+            if (string.IsNullOrEmpty(runOptions.CustomTranscoderPath))
+                throw new InvalidOperationException("未找到 EPS 转换引擎（" + runOptions.EpsEngine + "）。请安装 Poppler、Ghostscript 或 Inkscape，或更换引擎。");
 
-            string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            string timestamp = previewTimestamp ?? DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
             string presName = pres.Name;
 
             progressForm = new ProgressForm { TotalSlides = pages.Count };
@@ -1513,7 +1373,7 @@ namespace ExportSlidesWithDPIDoing
 
         private void ExportImageSlides(PowerPoint.Presentation pres, IList<int> pages, ExportOptions runOptions)
         {
-            string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            string timestamp = previewTimestamp ?? DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
             string presName = pres.Name;
             string dotExt = "." + runOptions.Format;
 
@@ -1570,8 +1430,9 @@ namespace ExportSlidesWithDPIDoing
                         OutputPath = fullPath,
                         Format = runOptions.Format,
                         Status = ExportPageStatus.SuccessBitmap,
-                        ModeDescription = string.Format(CultureInfo.InvariantCulture, "位图 {0} ({1} DPI)", runOptions.Format.ToUpperInvariant(), runOptions.Dpi),
-                        Detail = runOptions.Grayscale ? (runOptions.Format == "jpg" || runOptions.Format == "jpeg" ? "灰度外观（RGB 编码）" : "8-bit 灰度") : (runOptions.TransparentBackground && runOptions.Format == "png" ? "透明背景" : string.Empty)
+                        ModeDescription = runOptions.Format.ToUpperInvariant() + (runOptions.Grayscale ?
+                            (runOptions.Format == "jpg" ? " 灰度（RGB 编码）" : " 灰度") : ""),
+                        Detail = ImageExportService.DescribeSavedImage(fullPath)
                     });
                 }
                 catch (ExportCancelledException)
@@ -1658,16 +1519,6 @@ namespace ExportSlidesWithDPIDoing
             progressForm = null;
         }
 
-        private void ReadPageRangeFromControls()
-        {
-            string rangeText = (editBox1.Text ?? string.Empty).Trim().ToLowerInvariant();
-            if (string.IsNullOrEmpty(rangeText))
-                rangeText = "0";
-            if (!PageRangeParser.Validate(rangeText))
-                throw new InvalidOperationException("页码范围格式无效，请输入如 0、all 或 1-3,5。");
-            options.PageRangeText = rangeText;
-        }
-
         private int CountCommittedPages()
         {
             return CountPages(ExportPageStatus.SuccessVector)
@@ -1721,11 +1572,11 @@ namespace ExportSlidesWithDPIDoing
             {
                 if (string.IsNullOrWhiteSpace(options.OutputFolder))
                 {
-                    buttonOpenFolder.SuperTip = "在资源管理器中打开导出文件夹，并选中最近导出的文件。\n若尚未设置，将自动创建 ExportedFigures。";
+                    buttonOpenFolder.SuperTip = "在资源管理器中打开导出文件夹。\n若尚未设置，将自动创建 ExportedFigures。";
                 }
                 else
                 {
-                    buttonOpenFolder.SuperTip = "在资源管理器中打开当前导出文件夹，并选中最近导出的文件。\n当前位置：" + options.OutputFolder;
+                    buttonOpenFolder.SuperTip = "在资源管理器中打开当前导出文件夹。\n当前位置：" + options.OutputFolder;
                 }
             }
 
@@ -1739,17 +1590,7 @@ namespace ExportSlidesWithDPIDoing
 
         private void UpdateFormatDependentControls(bool globalEnabled)
         {
-            if (comboBox1 != null)
-                comboBox1.Enabled = globalEnabled && options.IsImageFormat;
-
-            if (checkBoxGrayscale != null)
-                checkBoxGrayscale.Enabled = globalEnabled && options.IsImageFormat;
-
-            if (editBox1 != null)
-                editBox1.Enabled = globalEnabled && !options.ExportSelectionOnly;
-
-            if (checkBoxSplitPdf != null)
-                checkBoxSplitPdf.Enabled = globalEnabled && IsPdfFormat() && !options.ExportSelectionOnly;
+            RefreshRangeAndFormat(globalEnabled);
 
             if (comboCrop != null)
             {
@@ -1770,6 +1611,7 @@ namespace ExportSlidesWithDPIDoing
                 }
             }
 
+            RefreshMarginHint();
             bool marginEnabled = globalEnabled && (options.CropWhiteSpace || options.ExportSelectionOnly) && !string.Equals(options.Format, "emf", StringComparison.OrdinalIgnoreCase);
             if (editBox2 != null)
                 editBox2.Enabled = marginEnabled;
@@ -1789,10 +1631,7 @@ namespace ExportSlidesWithDPIDoing
             if (menuHelp != null)
                 menuHelp.Enabled = enabled;
 
-            if (comboScope != null)
-                comboScope.Enabled = enabled;
-            if (checkBoxTimestamp != null)
-                checkBoxTimestamp.Enabled = enabled;
+            scopeMenu.Enabled = presets.Enabled = buttonNamingRules.Enabled = enabled;
             if (buttonInspect != null)
                 buttonInspect.Enabled = enabled;
             if (buttonOpenFolder != null)
@@ -1910,16 +1749,6 @@ namespace ExportSlidesWithDPIDoing
             if (checkBoxGrayscale != null)
                 options.Grayscale = checkBoxGrayscale.Checked;
 
-            if (checkBoxTimestamp != null)
-                options.AppendTimestamp = checkBoxTimestamp.Checked;
-
-            if (comboScope != null)
-            {
-                bool parsedScope;
-                if (TryParseScopeMode(comboScope.Text, out parsedScope))
-                    options.ExportSelectionOnly = parsedScope;
-            }
-
             if (comboCrop != null && !options.ExportSelectionOnly)
             {
                 bool parsedCrop;
@@ -2033,51 +1862,9 @@ namespace ExportSlidesWithDPIDoing
                 }
 
                 SyncControlsSoftForInspect();
-                if (!options.ExportSelectionOnly)
-                    ReadPageRangeFromControls();
                 ExportOptions previewOptions = options.Clone();
-                if (previewOptions.Grayscale)
-                    previewOptions.TransparentBackground = false;
-
-                string timestamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
-                string dotExt = "." + (previewOptions.Format ?? "pdf").Trim().ToLowerInvariant();
-                DialogResult previewResult = DialogResult.Cancel;
-
-                if (previewOptions.ExportSelectionOnly)
-                {
-                    using (var selScope = SlideSelectionScope.CreateFromActiveSelection(app, pres))
-                    {
-                        previewOptions.CropWhiteSpace = true;
-                        string fileName = BuildAutoFileName(previewOptions, pres.Name, selScope.SlideIndex, 1, dotExt, timestamp);
-                        using (ExportPreviewResult preview = ImageExportService.CaptureExportPreview(pres, selScope.SlideIndex, previewOptions, fileName))
-                        {
-                            previewResult = OfficeDialogs.ShowExportPreviewDialog(preview);
-                        }
-                    }
-                }
-                else
-                {
-                    slides = pres.Slides;
-                    List<string> omittedTokens;
-                    List<int> pages = PageRangeParser.Parse(
-                        previewOptions.PageRangeText,
-                        slides.Count,
-                        GetCurrentActiveSlideIndex,
-                        out omittedTokens);
-                    if (pages.Count == 0)
-                        throw new InvalidOperationException("没有有效的幻灯片可预览，请检查页码范围。");
-
-                    int targetSlide = pages[0];
-                    int? nameSlide = (string.Equals(previewOptions.Format, "pdf", StringComparison.OrdinalIgnoreCase) && !previewOptions.PdfSplitPerSlide)
-                        ? (int?)null
-                        : targetSlide;
-                    string fileName = BuildAutoFileName(previewOptions, pres.Name, nameSlide, 1, dotExt, timestamp);
-
-                    using (ExportPreviewResult preview = ImageExportService.CaptureExportPreview(pres, targetSlide, previewOptions, fileName))
-                    {
-                        previewResult = OfficeDialogs.ShowExportPreviewDialog(preview);
-                    }
-                }
+                if (previewOptions.Grayscale) previewOptions.TransparentBackground = false;
+                DialogResult previewResult = PreviewPages(pres, previewOptions);
 
                 OutputFileService.ReleaseComObject(slides);
                 slides = null;
@@ -2106,6 +1893,7 @@ namespace ExportSlidesWithDPIDoing
             }
             finally
             {
+                previewTimestamp = null;
                 OutputFileService.ReleaseComObject(slides);
                 OutputFileService.ReleaseComObject(pres);
             }
@@ -2259,12 +2047,6 @@ namespace ExportSlidesWithDPIDoing
         {
             string folderText = string.IsNullOrEmpty(folder) ? string.Empty : folder;
             string msg;
-            if (!string.IsNullOrEmpty(omittedPageNote))
-            {
-                exportCompletionMessage = string.IsNullOrEmpty(exportCompletionMessage)
-                    ? omittedPageNote
-                    : exportCompletionMessage + "；" + omittedPageNote;
-            }
             if (!string.IsNullOrEmpty(exportCompletionMessage))
             {
                 msg = exportCompletionMessage + " → " + folderText;
@@ -2361,10 +2143,7 @@ namespace ExportSlidesWithDPIDoing
                 else
                 {
                     slides = pres.Slides;
-                    List<int> plannedPages = PageRangeParser.Parse(
-                        options.PageRangeText,
-                        slides.Count,
-                        GetCurrentActiveSlideIndex);
+                    List<int> plannedPages = ResolvePages(slides.Count);
                     if (plannedPages.Count == 0)
                         throw new InvalidOperationException("未解析到可导出的有效幻灯片页码，请检查页码范围。");
 
@@ -2488,7 +2267,10 @@ namespace ExportSlidesWithDPIDoing
                     }
 
                     CommitSharedOutputFolder(selectedPath);
+                    int oldReferenceDpi = options.MarginReferenceDpi;
                     options.Format = extension;
+                    options.RetargetMarginPixels(oldReferenceDpi);
+                    RefreshMarginDisplay(false);
                     selectedExportFileName = selectedFileName;
 
                     isInitializing = true;
@@ -2540,20 +2322,11 @@ namespace ExportSlidesWithDPIDoing
                 if (pres == null)
                     return "Fig." + ext;
 
-                int? slideNumber = GetCurrentActiveSlideIndex();
+                int? slideNumber = options.ExportSelectionOnly ? (int?)GetCurrentActiveSlideIndex() : null;
                 if (!options.ExportSelectionOnly)
                 {
-                    try
-                    {
-                        ReadPageRangeFromControls();
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        // Keep the current slide when the page box is incomplete.
-                    }
-
                     slides = pres.Slides;
-                    List<int> pages = PageRangeParser.Parse(options.PageRangeText, slides.Count, GetCurrentActiveSlideIndex);
+                    List<int> pages = ResolvePages(slides.Count);
                     bool mergedPdf = string.Equals(ext, "pdf", StringComparison.OrdinalIgnoreCase)
                         && !options.PdfSplitPerSlide
                         && pages.Count > 1;
@@ -2804,8 +2577,9 @@ namespace ExportSlidesWithDPIDoing
                 editBox2.Text = entry;
                 editBox2.SuperTip = "每侧留白：" + displayWithUnit + "（当前默认单位：" + MarginUnitLabel(options.MarginUnit) +
                                     " " + unitToken + "，基准：" + basis +
-                                    "）。直接输入纯数字即可；也可在「偏好与帮助 -> 留白单位」切换默认单位。";
+                                    "）。直接输入纯数字即可；可用右侧单位菜单切换。";
                 SyncMarginUnitMenuChecks();
+                RefreshMarginHint();
             }
             finally
             {

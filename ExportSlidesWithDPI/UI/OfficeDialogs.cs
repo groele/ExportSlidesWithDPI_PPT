@@ -392,102 +392,6 @@ namespace ExportSlidesWithDPIDoing.UI
             }
         }
 
-        public static DialogResult ShowExportPreviewDialog(ExportPreviewResult preview)
-        {
-            if (preview == null || preview.PreviewBitmap == null)
-                return DialogResult.Cancel;
-
-            List<IDisposable> resources = new List<IDisposable>();
-
-            using (Form dialog = CreateBaseDialog("导出预览", resources, out Font baseFont, out Font titleFont, out Font boldBodyFont, out Font subFont, out float dpi))
-            {
-                int clientWidth = S(680, dpi);
-                int padX = S(24, dpi);
-                int contentWidth = clientWidth - padX * 2;
-                int accentHeight = Math.Max(4, S(4, dpi));
-
-                AddTopAccentBar(dialog, clientWidth, accentHeight);
-
-                Bitmap icon = FluentIconRenderer.CreateExportIcon();
-                resources.Add(icon);
-
-                string scopeDesc = preview.IsSelectionOnly
-                    ? string.Format(CultureInfo.InvariantCulture, "第 {0} 页选中图形", preview.SlideNumber)
-                    : string.Format(CultureInfo.InvariantCulture, "第 {0} 页", preview.SlideNumber);
-
-                int y = accentHeight + S(18, dpi);
-                y = AddDialogHeader(
-                    dialog,
-                    icon,
-                    S(30, dpi),
-                    "导出效果与裁剪边界预览",
-                    string.Format(CultureInfo.InvariantCulture, "预览目标：{0}  ·  虚线框表示检测到的内容边界，外框为最终含留白输出边界", scopeDesc),
-                    titleFont,
-                    subFont,
-                    padX,
-                    y,
-                    contentWidth,
-                    dpi);
-
-                y += S(12, dpi);
-
-                int canvasHeight = S(290, dpi);
-                PreviewCanvasPanel canvas = new PreviewCanvasPanel(preview)
-                {
-                    Location = new Point(padX, y),
-                    Size = new Size(contentWidth, canvasHeight)
-                };
-                dialog.Controls.Add(canvas);
-                y = canvas.Bottom + S(12, dpi);
-
-                var rows = new List<KeyValuePair<string, string>>();
-                rows.Add(new KeyValuePair<string, string>("输出文件名", string.IsNullOrEmpty(preview.OutputFileName) ? "-" : preview.OutputFileName));
-                rows.Add(new KeyValuePair<string, string>(
-                    "预计输出尺寸",
-                    preview.IsVectorFormat
-                        ? string.Format(CultureInfo.InvariantCulture, "物理 {0:0.0} × {1:0.0} mm（真矢量；按 {2} DPI 折算 {3} × {4} px）",
-                            preview.ExpectedWidthMm, preview.ExpectedHeightMm, preview.TargetDpi, preview.ExpectedPixelWidth, preview.ExpectedPixelHeight)
-                        : string.Format(CultureInfo.InvariantCulture, "{0} × {1} px（{2} DPI · {3:0.0} × {4:0.0} mm）",
-                            preview.ExpectedPixelWidth, preview.ExpectedPixelHeight, preview.TargetDpi, preview.ExpectedWidthMm, preview.ExpectedHeightMm)));
-
-                int marginReferenceDpi = preview.IsVectorFormat
-                    ? ExportOptions.VectorReferenceDpi
-                    : Math.Max(1, preview.TargetDpi);
-                string cropText = preview.CropWhiteSpace
-                    ? string.Format(CultureInfo.InvariantCulture, "开启（每侧留白 {0} {1}）",
-                        Ribbon1.FormatMarginEntry(preview.MarginPixels, marginReferenceDpi, preview.MarginUnit),
-                        Ribbon1.MarginUnitLabel(preview.MarginUnit))
-                    : "关闭（保留完整幻灯片画布）";
-                rows.Add(new KeyValuePair<string, string>("裁剪与留白", cropText));
-
-                string bgText = preview.TransparentBackground ? "透明背景 (PNG)" : "白色/幻灯片背景";
-                string colorText = preview.Grayscale
-                    ? (preview.Format == "JPG" || preview.Format == "JPEG" ? "灰度（RGB 编码）" : "8-bit 黑白灰度")
-                    : "彩色";
-                rows.Add(new KeyValuePair<string, string>("背景与色彩", bgText + "  ·  " + colorText));
-
-                BorderedCardPanel infoCard = BuildKeyValueCard(rows, padX, y, contentWidth, S(120, dpi), baseFont, boldBodyFont, dpi);
-                dialog.Controls.Add(infoCard);
-                y = infoCard.Bottom + S(16, dpi);
-
-                Button exportNowButton = CreatePrimaryButton("立即导出", baseFont, dpi);
-                exportNowButton.DialogResult = DialogResult.OK;
-
-                Button closeButton = CreateSecondaryButton("关闭", baseFont, dpi);
-                closeButton.DialogResult = DialogResult.Cancel;
-
-                Panel actionBar = BuildActionBar(clientWidth, y, new Button[] { closeButton, exportNowButton }, dpi);
-                dialog.Controls.Add(actionBar);
-
-                dialog.AcceptButton = exportNowButton;
-                dialog.CancelButton = closeButton;
-                dialog.ClientSize = new Size(clientWidth, actionBar.Bottom);
-
-                ShowModal(dialog);
-                return dialog.DialogResult;
-            }
-        }
-
         public static bool ShowNamingRulesDialog(ExportOptions options, string sampleDeckName)
         {
             if (options == null)
@@ -630,6 +534,12 @@ namespace ExportSlidesWithDPIDoing.UI
                 dialog.Controls.Add(policyCombo);
                 y = policyCombo.Bottom + S(14, dpi);
 
+                var stamp = new CheckBox { Text = "追加时间戳", Checked = options.AppendTimestamp,
+                    Font = baseFont, Location = new Point(padX + labelWidth + S(10, dpi), y),
+                    Size = new Size(inputWidth, S(26, dpi)) };
+                dialog.Controls.Add(stamp);
+                y = stamp.Bottom + S(10, dpi);
+
                 BorderedCardPanel previewCard = new BorderedCardPanel
                 {
                     Location = new Point(padX, y),
@@ -654,6 +564,7 @@ namespace ExportSlidesWithDPIDoing.UI
                 Action updateLivePreview = () =>
                 {
                     ExportOptions temp = options.Clone();
+                    temp.AppendTimestamp = stamp.Checked;
                     temp.FileNameTemplate = templateBox.Text;
                     temp.PageNumberPadding = padCombo.SelectedIndex + 1;
                     string dotExt = "." + (string.IsNullOrWhiteSpace(temp.Format) ? "pdf" : temp.Format);
@@ -709,6 +620,7 @@ namespace ExportSlidesWithDPIDoing.UI
                     }
                     updateLivePreview();
                 };
+                stamp.CheckedChanged += (s, args) => updateLivePreview();
                 padCombo.SelectedIndexChanged += (s, args) => updateLivePreview();
                 updateLivePreview();
 
@@ -718,6 +630,7 @@ namespace ExportSlidesWithDPIDoing.UI
                     options.FileNameTemplate = string.IsNullOrWhiteSpace(templateBox.Text)
                         ? ExportOptions.DefaultFileNameTemplate
                         : templateBox.Text.Trim();
+                    options.AppendTimestamp = stamp.Checked;
                     options.PageNumberPadding = padCombo.SelectedIndex + 1;
                     options.OverwritePolicy = (FileOverwritePolicy)Math.Max(0, Math.Min(2, policyCombo.SelectedIndex));
                     saved = true;
@@ -762,10 +675,10 @@ namespace ExportSlidesWithDPIDoing.UI
 
                 string subtitle = string.Format(
                     CultureInfo.InvariantCulture,
-                    "格式：{0}  ·  导出时间：{1:yyyy-MM-dd HH:mm:ss}  ·  共 {2} 项记录",
+                    "格式：{0}  ·  导出时间：{1:yyyy-MM-dd HH:mm:ss}  ·  {2} 页  ·  写入 {3} 个文件",
                     (report.Format ?? string.Empty).ToUpperInvariant(),
                     report.CreatedAt,
-                    report.Records.Count);
+                    report.Records.Count, report.WrittenFileCount);
 
                 int y = accentHeight + S(18, dpi);
                 y = AddDialogHeader(
@@ -812,6 +725,7 @@ namespace ExportSlidesWithDPIDoing.UI
                 listView.Columns.Add("输出文件", S(220, dpi));
                 listView.Columns.Add("说明", S(220, dpi));
 
+                listView.ShowItemToolTips = true;
                 foreach (ExportPageRecord rec in report.Records)
                 {
                     string fileName = string.IsNullOrEmpty(rec.OutputPath) ? "-" : System.IO.Path.GetFileName(rec.OutputPath);
@@ -819,6 +733,7 @@ namespace ExportSlidesWithDPIDoing.UI
                     item.SubItems.Add(rec.ModeDescription ?? rec.Status.ToString());
                     item.SubItems.Add(fileName);
                     item.SubItems.Add(rec.Detail ?? string.Empty);
+                    item.ToolTipText = ((rec.OutputPath ?? "") + "\n" + rec.Detail).Trim();
                     if (rec.Status == ExportPageStatus.SuccessVectorUncropped || rec.Status == ExportPageStatus.Failed)
                     {
                         item.BackColor = WarningFill;
@@ -901,19 +816,19 @@ namespace ExportSlidesWithDPIDoing.UI
                 {
                     new GuideSection(
                         "1. 真矢量导出（PDF / SVG / EMF / EPS）",
-                        "完整保留可无限缩放的几何线条与可检索文字，无需设置 DPI。PDF 支持按页拆分为独立单页文件或合并输出；SVG、EMF、EPS 可直接用于 Illustrator、Visio 或 LaTeX 论文排版。",
+                        "PDF 可合并或逐页拆分。SVG 默认采用本地字体，文字转轮廓需要 Poppler，转为路径后文字不可直接编辑。EPS 可自动选择引擎，也可指定 Ghostscript、Inkscape 或 Poppler。",
                         AccentRed),
                     new GuideSection(
                         "2. 高清位图与黑白灰度（TIF LZW / PNG / DPI）",
-                        "位图支持 150、300、600 DPI，以及不超过 8192 像素的更高精度。TIF 自动启用 LZW 无损压缩；PNG 可使用透明背景；JPG 与 BMP 同样可导出。勾选「转为灰度」生成灰度图（JPG 为 24 位灰度，TIF 与 PNG 为 8 位）。勾选「追加时间戳」可避免覆盖同名旧图。",
+                        "位图支持 150、300、600 DPI，以及不超过 8192 像素的更高精度。TIF 可选择 LZW 压缩或不压缩；PNG 可使用透明背景；JPG 与 BMP 同样可导出。勾选「转为灰度」生成灰度图（JPG 为 24 位灰度，TIF 与 PNG 为 8 位）。在「命名规则」勾选「追加时间戳」可避免覆盖同名旧图。",
                         OfficeBlue),
                     new GuideSection(
                         "3. 仅导出选中图形与白边裁剪",
-                        "在「对象」选择「仅选中图形」可只导出当前框选的局部子图，并暂时隐藏同页其余图形与母版图形。在「裁剪」选择「自动裁白边」可紧贴内容边界裁切。留白单位支持 px、mm、in、pt；矢量按 96 px/英寸换算，EMF 按可见图形紧裁且不追加留白。",
+                        "在「范围」选择「仅选中图形」可只导出当前框选的局部子图，并暂时隐藏同页其余图形与母版图形。在「裁剪」选择「自动裁白边」可紧贴内容边界裁切。留白单位支持 px、mm、in、pt；矢量按 96 px/英寸换算，EMF 按可见图形紧裁且不追加留白。",
                         EmeraldGreen),
                     new GuideSection(
                         "4. 页码、目录与排版预检",
-                        "页码框输入 0 / all / 1-3,5。未点「选择目录」时，点「立即导出」会自动写入文稿旁 ExportedFigures，状态栏提示结果，尽量不弹窗打断。投稿前可点「尺寸检查」评估单栏 (89 mm) / 双栏 (180 mm) 等效字号。",
+                        "通过「范围」选择当前页、全部幻灯片或指定页码。输入 1,3-5 或点击缩略图，确认后生效。未点「选择目录」时，点「立即导出」会自动写入文稿旁 ExportedFigures，状态栏提示结果，尽量不弹窗打断。投稿前可点「尺寸检查」评估单栏 (89 mm) / 双栏 (180 mm) 等效字号。",
                         FolderGold)
                 };
 
@@ -1432,6 +1347,17 @@ namespace ExportSlidesWithDPIDoing.UI
             return block;
         }
 
+        internal static DialogResult ShowOwned(Form dialog)
+        {
+            using (var process = Process.GetCurrentProcess())
+            {
+                IntPtr owner = process.MainWindowHandle;
+                if (owner == IntPtr.Zero) return dialog.ShowDialog();
+                dialog.StartPosition = FormStartPosition.CenterParent;
+                return dialog.ShowDialog(new Win32WindowOwner(owner));
+            }
+        }
+
         private static void ShowModal(Form dialog)
         {
             try
@@ -1614,7 +1540,7 @@ namespace ExportSlidesWithDPIDoing.UI
             }
         }
 
-        private sealed class PreviewCanvasPanel : Panel
+        internal sealed class PreviewCanvasPanel : Panel
         {
             private readonly ExportPreviewResult preview;
 

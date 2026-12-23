@@ -85,9 +85,149 @@ namespace ExportSlidesWithDPI.Tests
             RunTest("Names_ReservedDevices", TestDeviceNames);
             RunTest("Preflight_RotationAndColumnLineWidth", TestMetrics);
 
+            RunTest("A4_FullWidthOrdersAndDuplicates", TestA4PageSyntax);
+            RunTest("A4_IncompleteAndInvalidDraft", TestA4InvalidDraft);
+            RunTest("A4_ShiftInvertRemoveRestore", TestA4Selection);
+            RunTest("A4_MergedAndSplitFileCounts", TestA4FileCount);
+            RunTest("A4_TiffLzwToggle", TestA4Compression);
+            RunTest("A4_JpegQualityToggle", TestA4Quality);
+            RunTest("A4_SettingsAndLegacyDefaults", TestA4Settings);
+            RunTest("A4_EngineChoice", TestA4Engine);
+            RunTest("A4_ReportCountsDistinctFiles", TestA4Report);
+
             Console.WriteLine();
             Console.WriteLine("Summary: {0} passed, {1} failed, {2} total.", _passed, _failed, _passed + _failed);
             return _failed == 0 ? 0 : 1;
+        }
+
+        private static void TestA4PageSyntax()
+        {
+            var draft = new PageSelection(8, new int[0]);
+            draft.Edit("５，３ 至 ４、1；3");
+            AssertTrue(draft.CanApply && draft.Feedback.Contains("重复"), "duplicate notice");
+            AssertEqual("1,3-5", draft.Text, "normalized range");
+            AssertSequenceEqual(new[] { 1, 3, 4, 5 }, draft.Pages, "explicit pages");
+            AssertSequenceEqual(draft.Pages, PageRangeParser.Parse(draft.Text, 8, () => 8), "matches exporter");
+            draft.Edit("１～３，６—７");
+            AssertEqual("1-3,6-7", draft.Text, "dash alternatives");
+        }
+
+        private static void TestA4InvalidDraft()
+        {
+            var draft = new PageSelection(8, new[] { 1, 3, 4, 5 });
+            foreach (var text in new[] { "1,3-5,", "1,3-5,7-", "1,3-9", "1,,3", "8-5", "0", "2.5", "9999999999999" })
+            {
+                draft.Edit(text);
+                AssertTrue(!draft.CanApply && draft.Feedback.Length > 0, "reject " + text);
+                AssertEqual("1,3-5", draft.Text, "preserve selection");
+            }
+            draft.Edit("1,3-5,7-8");
+            AssertTrue(draft.CanApply && draft.Pages.Length == 6, "resume after edit");
+            draft.Edit("");
+            AssertTrue(!draft.CanApply && draft.Pages.Length == 0, "empty");
+        }
+
+        private static void TestA4Selection()
+        {
+            var draft = new PageSelection(120, new[] { 1, 3, 4, 5 });
+            draft.Toggle(27, false);
+            draft.Toggle(35, true);
+            AssertEqual("1,3-5,27-35", draft.Text, "shift adds");
+            draft.Remove(31);
+            AssertEqual("1,3-5,27-30,32-35", draft.Text, "chip removal");
+            draft.Invert();
+            AssertEqual(108, draft.Pages.Length, "invert all");
+            draft.All();
+            AssertEqual("1-120", draft.Text, "all");
+            draft.Clear(); draft.Restore();
+            AssertEqual("1,3-5", draft.Text, "original");
+        }
+
+        private static void TestA4FileCount()
+        {
+            var o = new ExportOptions { Format = "pdf", PdfSplitPerSlide = false };
+            AssertEqual(1, PageSelection.FileCount(o, 4), "merge");
+            o.PdfSplitPerSlide = true;
+            AssertEqual(4, PageSelection.FileCount(o, 4), "split");
+            o.Format = "png"; o.PdfSplitPerSlide = false;
+            AssertEqual(4, PageSelection.FileCount(o, 4), "image");
+            o.ExportSelectionOnly = true;
+            AssertEqual(1, PageSelection.FileCount(o, 4), "shapes");
+            AssertEqual(0, PageSelection.FileCount(o, 0), "unavailable");
+        }
+
+        private static void TestA4Compression()
+        {
+            InTempDir(path =>
+            {
+                using (var bmp = new Bitmap(256, 160))
+                foreach (bool lzw in new[] { true, false })
+                {
+                    ImageExportService.SaveBitmapWithDpi(bmp, path, "tif", 300, false, lzw);
+                    string measured = ImageExportService.DescribeSavedImage(path);
+                    AssertTrue(measured.Contains("256 × 160 px") && measured.Contains(lzw ? "LZW" : "不压缩"), measured);
+                    using (var file = Image.FromFile(path))
+                        AssertEqual(lzw ? 5 : 1, (int)BitConverter.ToUInt16(file.GetPropertyItem(259).Value, 0), "TIFF compression tag");
+                }
+            });
+        }
+
+        private static void TestA4Quality()
+        {
+            InTempDir(path =>
+            {
+                using (var bmp = new Bitmap(180, 180))
+                {
+                    for (int x = 0; x < bmp.Width; x++)
+                    for (int y = 0; y < bmp.Height; y++)
+                        bmp.SetPixel(x, y, Color.FromArgb((x * y) % 255, (x * 47) % 255, (y * 7) % 255));
+                    long size = long.MaxValue;
+                    foreach (int quality in new[] { 100, 95, 90, 80 })
+                    {
+                        ImageExportService.SaveBitmapWithDpi(bmp, path, "jpg", 300, false, true, quality);
+                        long next = new FileInfo(path).Length;
+                        AssertTrue(next < size && next > 0, "quality " + quality);
+                        size = next;
+                    }
+                }
+            });
+        }
+
+        private static void TestA4Settings()
+        {
+            InTempDir(path =>
+            {
+                File.WriteAllText(path, "<ExportSlidesSettings><LastPageRange>0</LastPageRange></ExportSlidesSettings>");
+                var o = SettingsService.LoadFromFile(path);
+                AssertTrue(o.TiffLzw && o.JpegQuality == 100 && !o.SvgOutline && o.EpsEngine == "自动选择", "legacy defaults");
+                o.SvgOutline = true; o.TiffLzw = false; o.JpegQuality = 90; o.EpsEngine = "Poppler";
+                o.PageRangeText = "1,3-5"; o.Grayscale = o.TransparentBackground = true;
+                SettingsService.SaveToFile(o, path);
+                o = SettingsService.LoadFromFile(path);
+                AssertTrue(!o.TiffLzw && o.JpegQuality == 90 && o.SvgOutline && o.EpsEngine == "Poppler", "A4 choices");
+                AssertTrue(o.Grayscale && !o.TransparentBackground && o.PageRangeText == "1,3-5", "PNG exclusivity and range");
+            });
+        }
+
+        private static void TestA4Engine()
+        {
+            InTempDir(path =>
+            {
+                string tool = Path.Combine(Path.GetDirectoryName(path), "inkscape.exe");
+                File.WriteAllText(tool, "discovery fixture only");
+                AssertEqual(tool, VectorTranscodeService.DiscoverEpsTranscoderPath(tool, "Inkscape"), "explicit choice");
+                AssertTrue(tool != VectorTranscodeService.DiscoverEpsTranscoderPath(tool, "Poppler"), "never use the wrong engine");
+            });
+        }
+
+        private static void TestA4Report()
+        {
+            var report = new ExportReport();
+            report.Records.Add(new ExportPageRecord { OutputPath = "deck.pdf", Status = ExportPageStatus.SuccessVector });
+            report.Records.Add(new ExportPageRecord { OutputPath = "DECK.pdf", Status = ExportPageStatus.SuccessVector });
+            report.Records.Add(new ExportPageRecord { OutputPath = "bad.pdf", Status = ExportPageStatus.Failed });
+            report.Records.Add(new ExportPageRecord { OutputPath = "skip.pdf", Status = ExportPageStatus.Skipped });
+            AssertEqual(1, report.WrittenFileCount, "one file, four records");
         }
 
         private static void TestBottomUpBitmap()

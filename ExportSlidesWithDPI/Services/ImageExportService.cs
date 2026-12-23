@@ -142,14 +142,14 @@ namespace ExportSlidesWithDPIDoing.Services
                         if (!options.CropWhiteSpace && source != null)
                         {
                             source.SetResolution(safeDpi, safeDpi);
-                            SaveBitmapWithDpi(source, stagingPath, options.Format, safeDpi, options.Grayscale);
+                            SaveBitmapWithDpi(source, stagingPath, options.Format, safeDpi, options.Grayscale, options.TiffLzw, options.JpegQuality);
                         }
                         else
                         {
                             using (Bitmap output = options.CropWhiteSpace
                                 ? BoundingBoxDetector.CropWhiteSpace(sourceImage, options.GetMarginPixels(safeDpi), safeDpi, transparentPng)
                                 : CloneWithDpi(sourceImage, safeDpi))
-                                SaveBitmapWithDpi(output, stagingPath, options.Format, safeDpi, options.Grayscale);
+                                SaveBitmapWithDpi(output, stagingPath, options.Format, safeDpi, options.Grayscale, options.TiffLzw, options.JpegQuality);
                         }
                     }
                 }
@@ -392,7 +392,33 @@ namespace ExportSlidesWithDPIDoing.Services
             return indexes.ToArray();
         }
 
-        public static void SaveBitmapWithDpi(Bitmap bitmap, string outputPath, string format, int dpi, bool grayscale = false)
+        public static string DescribeSavedImage(string path)
+        {
+            // Read the encoded header without scanning the image a second time.
+            try
+            {
+                using (var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var image = Image.FromStream(stream, false, false))
+                {
+                    string mode = Image.GetPixelFormatSize(image.PixelFormat) + " 位";
+                    if (Image.IsAlphaPixelFormat(image.PixelFormat)) mode += "，含 Alpha 通道";
+                    if (image.RawFormat.Guid == ImageFormat.Tiff.Guid && Array.IndexOf(image.PropertyIdList, 259) >= 0)
+                    {
+                        int tag = BitConverter.ToUInt16(image.GetPropertyItem(259).Value, 0);
+                        if (tag == 5 || tag == 1) mode += tag == 5 ? "，LZW" : "，不压缩";
+                    }
+                    return string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "{0} × {1} px，{2:0.##} DPI，{3}", image.Width, image.Height, image.HorizontalResolution, mode);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("读取输出文件头失败：" + ex.Message);
+                return "已写入，无法读取文件头";
+            }
+        }
+
+        public static void SaveBitmapWithDpi(Bitmap bitmap, string outputPath, string format, int dpi, bool grayscale = false, bool tiffLzw = true, int jpegQuality = 100)
         {
             if (bitmap == null)
                 throw new ArgumentNullException("bitmap");
@@ -420,12 +446,12 @@ namespace ExportSlidesWithDPIDoing.Services
                 {
                     case "tif":
                     case "tiff":
-                        SaveTiffLzw(workingBitmap, outputPath, safeDpi);
+                        SaveTiff(workingBitmap, outputPath, safeDpi, tiffLzw);
                         break;
 
                     case "jpg":
                     case "jpeg":
-                        SaveJpegHighQuality(workingBitmap, outputPath, safeDpi);
+                        SaveJpeg(workingBitmap, outputPath, safeDpi, jpegQuality);
                         break;
 
                     case "png":
@@ -746,7 +772,7 @@ namespace ExportSlidesWithDPIDoing.Services
             return flattened;
         }
 
-        private static void SaveTiffLzw(Bitmap bitmap, string outputPath, int dpi)
+        private static void SaveTiff(Bitmap bitmap, string outputPath, int dpi, bool lzw)
         {
             ImageCodecInfo encoder = GetImageEncoder("image/tiff");
             bool ownsFlattened;
@@ -760,7 +786,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 }
 
                 using (var encoderParams = new EncoderParameters(1))
-                using (var compressionParam = new EncoderParameter(Encoder.Compression, (long)EncoderValue.CompressionLZW))
+                using (var compressionParam = new EncoderParameter(Encoder.Compression, (long)(lzw ? EncoderValue.CompressionLZW : EncoderValue.CompressionNone)))
                 {
                     encoderParams.Param[0] = compressionParam;
                     target.Save(outputPath, encoder, encoderParams);
@@ -788,7 +814,7 @@ namespace ExportSlidesWithDPIDoing.Services
             }
         }
 
-        private static void SaveJpegHighQuality(Bitmap bitmap, string outputPath, int dpi)
+        private static void SaveJpeg(Bitmap bitmap, string outputPath, int dpi, int quality)
         {
             ImageCodecInfo encoder = GetImageEncoder("image/jpeg");
             bool ownsFlattened;
@@ -803,7 +829,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 }
 
                 using (var encoderParams = new EncoderParameters(1))
-                using (var qualityParam = new EncoderParameter(Encoder.Quality, 100L))
+                using (var qualityParam = new EncoderParameter(Encoder.Quality, (long)Math.Max(1, Math.Min(100, quality))))
                 {
                     encoderParams.Param[0] = qualityParam;
                     target.Save(outputPath, encoder, encoderParams);

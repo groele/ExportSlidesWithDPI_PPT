@@ -40,6 +40,15 @@ namespace ExportSlidesWithDPIDoing.Services
             Records = new List<ExportPageRecord>();
         }
 
+        public int WrittenFileCount
+        {
+            get
+            {
+                return Records.Where(r => r.Status != ExportPageStatus.Skipped && r.Status != ExportPageStatus.Failed &&
+                    !string.IsNullOrWhiteSpace(r.OutputPath)).Select(r => r.OutputPath).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            }
+        }
+
         public bool HasUncroppedVector
         {
             get { return Records.Any(r => r.Status == ExportPageStatus.SuccessVectorUncropped); }
@@ -60,6 +69,7 @@ namespace ExportSlidesWithDPIDoing.Services
             var sb = new StringBuilder();
             sb.AppendLine("=== ExportSlidesWithDPI 导出报告 ===");
             sb.AppendLine("导出时间: " + CreatedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+            sb.AppendLine("实际写入文件数: " + WrittenFileCount);
             sb.AppendLine("目标格式: " + (Format ?? string.Empty).ToUpperInvariant());
             sb.AppendLine("输出目录: " + (OutputFolder ?? string.Empty));
             sb.AppendLine(string.Format(

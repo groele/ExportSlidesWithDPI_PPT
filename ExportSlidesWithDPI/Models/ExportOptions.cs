@@ -39,6 +39,10 @@ namespace ExportSlidesWithDPIDoing.Models
         public bool Grayscale { get; set; } = false;
         public bool AppendTimestamp { get; set; } = false;
         public bool TransparentBackground { get; set; } = false;
+        public bool TiffLzw { get; set; } = true;
+        public int JpegQuality { get; set; } = 100;
+        public bool SvgOutline { get; set; }
+        public string EpsEngine { get; set; } = "自动选择";
         public bool OutlineFonts { get; set; } = false;
         public string CustomTranscoderPath { get; set; } = string.Empty;
         public string FileNameTemplate { get; set; } = DefaultFileNameTemplate;

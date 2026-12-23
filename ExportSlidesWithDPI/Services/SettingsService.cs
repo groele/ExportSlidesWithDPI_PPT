@@ -77,6 +77,13 @@ namespace ExportSlidesWithDPIDoing.Services
                 options.Grayscale = ReadBool(root, "Grayscale", false);
                 options.AppendTimestamp = ReadBool(root, "AppendTimestamp", false);
                 options.TransparentBackground = ReadBool(root, "TransparentBackground", false);
+                options.TiffLzw = ReadBool(root, "TiffLzw", true);
+                int quality = ReadInt(root, "JpegQuality", 100);
+                if (quality == 100 || quality == 95 || quality == 90 || quality == 80) options.JpegQuality = quality;
+                options.SvgOutline = ReadBool(root, "SvgOutline", false);
+                string engine = ReadString(root, "EpsEngine");
+                if (engine == "Ghostscript" || engine == "Inkscape" || engine == "Poppler") options.EpsEngine = engine;
+                if (options.Grayscale) options.TransparentBackground = false;
                 options.CustomTranscoderPath = ReadString(root, "CustomTranscoderPath") ?? string.Empty;
 
                 string pageRange = ReadString(root, "LastPageRange");
@@ -128,6 +135,10 @@ namespace ExportSlidesWithDPIDoing.Services
                     new XElement("Grayscale", options.Grayscale ? "true" : "false"),
                     new XElement("AppendTimestamp", options.AppendTimestamp ? "true" : "false"),
                     new XElement("TransparentBackground", options.TransparentBackground ? "true" : "false"),
+                    new XElement("TiffLzw", options.TiffLzw),
+                    new XElement("JpegQuality", options.JpegQuality),
+                    new XElement("SvgOutline", options.SvgOutline),
+                    new XElement("EpsEngine", options.EpsEngine),
                     new XElement("CustomTranscoderPath", options.CustomTranscoderPath ?? string.Empty),
                     new XElement("LastPageRange", string.IsNullOrWhiteSpace(options.PageRangeText) ? "0" : options.PageRangeText.Trim()),
                     new XElement("ExportSelectionOnly", options.ExportSelectionOnly ? "true" : "false"),
