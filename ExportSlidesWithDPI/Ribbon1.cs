@@ -17,7 +17,7 @@ using PowerPoint = Microsoft.Office.Interop.PowerPoint;
 /// <summary>
 /// Export slides or selected figures as vector PDF/SVG/EMF/EPS or high-DPI images.
 /// </summary>
-/// V 8.2.1 — native Fluent 4-group layout + audit fixes & 24bpp RGB TIFF
+/// V 8.2.2 — native Fluent 4-group layout + audit fixes & 24bpp RGB TIFF
 namespace ExportSlidesWithDPIDoing
 {
     public partial class Ribbon1

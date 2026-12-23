@@ -2,7 +2,7 @@
 
 # ExportSlidesWithDPI_PPT
 
-**面向论文图件与学术展示的 PowerPoint 真矢量 & 高 DPI 幻灯片导出插件（v8.2.1）**  
+**面向论文图件与学术展示的 PowerPoint 真矢量 & 高 DPI 幻灯片导出插件（v8.2.2）**
 *PowerPoint VSTO add-in for true-vector cropped PDF/SVG/EMF/EPS, selection-only figure export, 8-bit grayscale & exact-DPI images, and physical dimension preflight.*
 
 ![Type](https://img.shields.io/badge/type-PowerPoint%20Add--in-blue?style=flat-square)
@@ -21,11 +21,18 @@ Part of **ResearchFlow Lab** — a local-first research productivity ecosystem f
 
 **ExportSlidesWithDPI_PPT** is a restrained, native-PowerPoint VSTO add-in engineered specifically for **academic paper figures**, sub-panel layouts, graphical abstracts, and conference slides.
 
-**ExportSlidesWithDPI_PPT（v8.2.1）** 采用克制、原生的 PowerPoint 4 组 Fluent 功能区与统一高分自绘图标体系，内置零外部依赖的 **PDF / SVG / EMF 真矢量导出引擎**（SVG 采用 `LocalFonts` 纯净本地字体映射，无缝兼容 Adobe Illustrator 与 Word）、无剪贴板污染的 **仅选中图形导出**、面向电镜/黑白线图的 **8-bit 黑白灰度无损压缩**、**导出预览**、**模板化文件命名与覆盖策略**、支持单页与全文批量跳转的 **物理尺寸与字号预检（尺寸检查）**、**逐页导出报告**，以及精确 DPI 文件头写入。点击「立即导出」时若未设目录，会自动使用文稿旁 `ExportedFigures`（少打扰，无需弹窗选夹）；「另存导出」仍可显式指定文件名与路径。
+**ExportSlidesWithDPI_PPT（v8.2.2）** 采用克制、原生的 PowerPoint 4 组 Fluent 功能区与统一高分自绘图标体系，内置零外部依赖的 **PDF / SVG / EMF 真矢量导出引擎**（SVG 采用 `LocalFonts` 纯净本地字体映射，无缝兼容 Adobe Illustrator 与 Word）、无剪贴板污染的 **仅选中图形导出**、面向电镜/黑白线图的 **8-bit 黑白灰度无损压缩**、**导出预览**、**模板化文件命名与覆盖策略**、支持单页与全文批量跳转的 **物理尺寸与字号预检（尺寸检查）**、**逐页导出报告**，以及精确 DPI 文件头写入。点击「立即导出」时若未设目录，会自动使用文稿旁 `ExportedFigures`（少打扰，无需弹窗选夹）；「另存导出」仍可显式指定文件名与路径。
 
 ---
 
-## 02. Ribbon Layout (v8.2.1 · Native Fluent)
+### v8.2.2 更新与签名说明
+
+- 保留原生四组布局。修正透明 PNG 的整页坐标与留白，保留浅灰线条，减少重复扫描和整张位图复制。
+- PDF 写入前校验页数，跳过和自动改名策略覆盖渲染期间出现的同名文件。尺寸预检按文字段、旋转和 89 mm 单栏等效线宽计算。
+- **旧发布证书的私钥曾进入公开 Git 历史。** 请停止信任旧指纹 <code>807FB8BA4853AA58558D3A1EFB332B6AB4EE1D6E</code>。新版本用本机不可导出的自签名密钥签署，证书指纹为 <code>981A1930DC4F24509A26765DDD73151A05E911CF</code>。安装前请在 [Releases](https://github.com/groele/ExportSlidesWithDPI_PPT/releases) 核对下载文件 SHA-256。安装器不会导入信任根或撤销旧信任。
+- 本次通过隔离构建和自动测试。PowerPoint 与 WPS 的实际加载、隐藏页和复杂图形仍需宿主验证。开发者构建需在本机提供自己的代码签名证书，并将项目中的 ManifestCertificateThumbprint 改为其指纹，切勿提交私钥。
+
+## 02. Ribbon Layout (v8.2.2 · Native Fluent)
 
 | Ribbon Module | Controls & Workflow | 模块定位与说明 |
 |---|---|---|
@@ -36,7 +43,7 @@ Part of **ResearchFlow Lab** — a local-first research productivity ecosystem f
 
 ---
 
-## 03. Key Capabilities (v8.2.1)
+## 03. Key Capabilities (v8.2.2)
 
 | Capability | What it does | 中文说明 |
 |---|---|---|
@@ -44,7 +51,7 @@ Part of **ResearchFlow Lab** — a local-first research productivity ecosystem f
 | **Selection-Only (`仅选中图形`)** | Exports only selected shapes/sub-panels as true vector or high-DPI bitmap via `SlideSelectionScope` without touching the Windows Clipboard or dirtying `Saved` state | **局部选中图形直出**：框选子图即可直出真矢量或高 DPI 位图，不污染系统剪贴板、不新建临时幻灯片、不破坏文档保存状态 |
 | **8-Bit Grayscale (`黑白灰度`)** | True `Format8bppIndexed` ITU-R BT.601 grayscale output for LZW `TIFF` and `PNG` | **8 位黑白灰度**：针对 SEM 电镜图与黑白线条图生成真 8-bit 索引灰度 LZW `TIFF` / `PNG`，大幅缩减投稿体积并完整保留精确 DPI |
 | **Dimension Check (`尺寸检查`)** | On-demand physical `mm` bounding size (with margin) + minimum font (`pt`) & line weight (`pt`) check for single/double-column figures | **物理尺寸与字号预检**：按需测算当前选区或整页导出后的物理毫米宽高、最小字号与线宽，直观对照期刊单栏/双栏规范 |
-| **True-Vector Crop (`px`)** | Rewrites PDF `/CropBox` & `/MediaBox` and SVG `viewBox` with margins converted from pixels at 96 px/in (supports non-contiguous & hidden slides) | **原生矢量白边裁切**：支持 `px` 留白（矢量按 96 px/英寸换算）、非连续页与隐藏页保矢量导出；若遇极端栅格降级主动弹窗告知 |
+| **True-Vector Crop (`px`)** | Rewrites PDF `/CropBox` & `/MediaBox` and SVG `viewBox` with margins converted from pixels at 96 px/in (supports non-contiguous & hidden slides) | **原生矢量白边裁切**：支持 `px` 留白（矢量按 96 px/英寸换算）、非连续页与隐藏页保矢量导出；写入前核对实际页数，缺页时不覆盖目标文件 |
 | **Exact DPI + Smooth UX** | Writes exact DPI headers (ceiling-patched PNG `pHYs` >= 300 DPI + LZW `TIFF`). When no folder is set, export writes to `ExportedFigures` beside the deck and persists all settings (UNC-safe) | **精确 DPI 与顺滑体验**：杜绝 96 DPI 与 299 DPI 截断误报；未设路径时自动写入文稿旁 `ExportedFigures`；全量配置自动持久化并兼容局域网 UNC 路径 |
 
 ---
@@ -71,7 +78,7 @@ ExportSlidesWithDPI
 │   └── FluentIconRenderer.cs      # 纯 GDI+ 32bpp ARGB Fluent 图标渲染
 ├── ProgressForm.cs                # 导出进度弹窗（关闭即取消）
 ├── Ribbon1.cs / Ribbon1.Designer.cs
-└── ../ExportSlidesWithDPI.Tests/  # 29 项确定性单元与验证测试（含模板命名、同批防覆盖、逐页报告、灰度 JPEG、精确 DPI 与纯净 SVG 校验）
+└── ../ExportSlidesWithDPI.Tests/  # 43 项确定性单元与验证测试（含模板命名、同批防覆盖、逐页报告、灰度 JPEG、精确 DPI 与纯净 SVG 校验）
 ```
 
 ---

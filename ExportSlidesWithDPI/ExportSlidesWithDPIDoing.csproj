@@ -36,7 +36,7 @@
     <InstallUrl />
     <TargetCulture>zh-chs</TargetCulture>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <ApplicationVersion>8.2.1.0</ApplicationVersion>
+    <ApplicationVersion>8.2.2.0</ApplicationVersion>
     <AutoIncrementApplicationRevision>false</AutoIncrementApplicationRevision>
     <UpdateEnabled>true</UpdateEnabled>
     <UpdateInterval>7</UpdateInterval>
