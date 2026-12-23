@@ -35,6 +35,28 @@ namespace ExportSlidesWithDPIDoing.Services
 
     public static class VectorPdfService
     {
+        private sealed class PdfPageCountException : IOException
+        {
+            public PdfPageCountException(string message) : base(message) { }
+        }
+
+        internal sealed class PrintRestoreException : InvalidOperationException
+        {
+            public PrintRestoreException(Exception error)
+                : base("未能恢复 PowerPoint 打印设置。请检查原文稿的打印范围及隐藏页选项。", error) { }
+        }
+
+        public static void VerifyPdfPageCount(string path, int expected)
+        {
+            OutputFileService.VerifyOutputFile(path);
+            using (var doc = PdfReader.Open(path, PdfDocumentOpenMode.Import))
+            {
+                if (expected <= 0 || doc.PageCount != expected)
+                    throw new PdfPageCountException(string.Format(
+                        "PDF 页数不符，预期 {0} 页，实际 {1} 页。请检查隐藏页，未覆盖目标文件。", expected, doc.PageCount));
+            }
+        }
+
         public static PdfRectangle ComputeCroppedPdfBox(PdfRectangle originalBox, NormalizedRect normalizedBounds, double marginPoints)
         {
             if (originalBox == null)
@@ -112,7 +134,7 @@ namespace ExportSlidesWithDPIDoing.Services
             if (!options.CropWhiteSpace)
             {
                 ExportRangeAsVectorPdf(pres, Tuple.Create(slideNumber, slideNumber), outputPdfPath);
-                OutputFileService.VerifyOutputFile(outputPdfPath);
+                VerifyPdfPageCount(outputPdfPath, 1);
                 return;
             }
 
@@ -120,13 +142,14 @@ namespace ExportSlidesWithDPIDoing.Services
             if (detectedBounds.IsEmpty)
             {
                 ExportRangeAsVectorPdf(pres, Tuple.Create(slideNumber, slideNumber), outputPdfPath);
-                OutputFileService.VerifyOutputFile(outputPdfPath);
+                VerifyPdfPageCount(outputPdfPath, 1);
                 return;
             }
 
             using (var rawPdfTemp = new OutputFileService.TempFile("pdf"))
             {
                 ExportRangeAsVectorPdf(pres, Tuple.Create(slideNumber, slideNumber), rawPdfTemp.Path);
+                VerifyPdfPageCount(rawPdfTemp.Path, 1);
                 try
                 {
                     ApplyVectorCropToPdfFile(
@@ -134,7 +157,7 @@ namespace ExportSlidesWithDPIDoing.Services
                         outputPdfPath,
                         new List<NormalizedRect> { detectedBounds },
                         options.MarginPoints);
-                    OutputFileService.VerifyOutputFile(outputPdfPath);
+                    VerifyPdfPageCount(outputPdfPath, 1);
                 }
                 catch (Exception ex)
                 {
@@ -243,7 +266,7 @@ namespace ExportSlidesWithDPIDoing.Services
                     }
                     catch (Exception ex)
                     {
-                        if (ex is ExportCancelledException)
+                        if (ex is ExportCancelledException || ex is System.Runtime.InteropServices.COMException || ex is PdfPageCountException || ex is PrintRestoreException)
                             throw;
                         if (!options.CropWhiteSpace)
                             throw;
@@ -254,11 +277,17 @@ namespace ExportSlidesWithDPIDoing.Services
                         result.CropSkippedSlides.Add(slideNumber);
                     }
 
-                    OutputFileService.VerifyOutputFile(stagingPath);
-                    OutputFileService.CommitOutput(stagingPath, outputPath);
+                    VerifyPdfPageCount(stagingPath, 1);
+                    outputPath = OutputFileService.CommitWithPolicy(stagingPath, outputPath, options.OverwritePolicy, claimedPaths);
+                    if (outputPath == null)
+                    {
+                        result.SkippedSlides.Add(slideNumber);
+                        continue;
+                    }
                     result.PageOutputPaths[slideNumber] = outputPath;
                     result.LastOutputPath = outputPath;
                 }
+                catch (Exception ex) when (OutputFileService.ShouldAbortBatch(ex)) { throw; }
                 catch (ExportCancelledException)
                 {
                     throw;
@@ -337,7 +366,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 }
                 catch (Exception ex)
                 {
-                    if (ex is ExportCancelledException)
+                    if (ex is ExportCancelledException || ex is System.Runtime.InteropServices.COMException || ex is PdfPageCountException || ex is PrintRestoreException)
                         throw;
 
                     if (keepNativeVector)
@@ -377,8 +406,13 @@ namespace ExportSlidesWithDPIDoing.Services
 
                 if (!committedParts)
                 {
-                    OutputFileService.VerifyOutputFile(stagingPath);
-                    OutputFileService.CommitOutput(stagingPath, resolvedOutputPath);
+                    VerifyPdfPageCount(stagingPath, pages.Count);
+                    resolvedOutputPath = OutputFileService.CommitWithPolicy(stagingPath, resolvedOutputPath, options.OverwritePolicy, claimedPaths);
+                    if (resolvedOutputPath == null)
+                    {
+                        result.SkippedSlides.AddRange(pages);
+                        return;
+                    }
                     foreach (int p in pages)
                     {
                         if (!result.FailedSlides.Contains(p) && !result.SkippedSlides.Contains(p))
@@ -426,12 +460,18 @@ namespace ExportSlidesWithDPIDoing.Services
                 try
                 {
                     ExportRangeAsVectorPdf(pres, range, partStaging);
-                    OutputFileService.VerifyOutputFile(partStaging);
-                    OutputFileService.CommitOutput(partStaging, partPath);
+                    VerifyPdfPageCount(partStaging, range.Item2 - range.Item1 + 1);
+                    partPath = OutputFileService.CommitWithPolicy(partStaging, partPath, options.OverwritePolicy, claimedPaths);
+                    if (partPath == null)
+                    {
+                        for (int n = range.Item1; n <= range.Item2; n++)
+                            result.SkippedSlides.Add(n);
+                        continue;
+                    }
                 }
                 catch (Exception ex)
                 {
-                    if (ex is ExportCancelledException)
+                    if (ex is ExportCancelledException || OutputFileService.ShouldAbortBatch(ex))
                         throw;
                     for (int s = range.Item1; s <= range.Item2; s++)
                     {
@@ -457,7 +497,7 @@ namespace ExportSlidesWithDPIDoing.Services
             }
 
             if (written.Count == 0)
-                return false;
+                return result.SkippedSlides.Count > 0 || result.FailedSlides.Count > 0;
 
             result.LastOutputPath = written[written.Count - 1];
             result.UnmergedNote = "非连续页无法合并为一个 PDF，已分别保存：" + string.Join("；", written.ConvertAll(Path.GetFileName).ToArray());
@@ -485,7 +525,7 @@ namespace ExportSlidesWithDPIDoing.Services
                             int expectedSlides = range.Item2 - range.Item1 + 1;
                             if (chunkDocument.PageCount != expectedSlides)
                             {
-                                throw new InvalidOperationException(string.Format(
+                                throw new PdfPageCountException(string.Format(
                                     "矢量 PDF 页数与预期不符（预期 {0} 页，实际 {1} 页）。",
                                     expectedSlides,
                                     chunkDocument.PageCount));
@@ -591,6 +631,8 @@ namespace ExportSlidesWithDPIDoing.Services
             PowerPoint.PrintRange activeRange = null;
             var savedRanges = new List<Tuple<int, int>>();
             bool rangesModified = false;
+            bool hiddenChanged = false;
+            Office.MsoTriState originalHidden = Office.MsoTriState.msoFalse;
             bool wasSaved = false;
 
             try
@@ -622,6 +664,12 @@ namespace ExportSlidesWithDPIDoing.Services
                     }
                 }
 
+                originalHidden = printOptions.PrintHiddenSlides;
+                if (originalHidden != Office.MsoTriState.msoTrue)
+                {
+                    printOptions.PrintHiddenSlides = Office.MsoTriState.msoTrue;
+                    hiddenChanged = true;
+                }
                 rangesModified = true;
                 ranges.ClearAll();
                 activeRange = ranges.Add(pageRange.Item1, pageRange.Item2);
@@ -646,6 +694,12 @@ namespace ExportSlidesWithDPIDoing.Services
             }
             finally
             {
+                Exception restoreError = null;
+                if (hiddenChanged)
+                {
+                    try { printOptions.PrintHiddenSlides = originalHidden; }
+                    catch (Exception ex) { restoreError = ex; }
+                }
                 if (ranges != null && rangesModified)
                 {
                     try
@@ -666,10 +720,10 @@ namespace ExportSlidesWithDPIDoing.Services
                     }
                     catch (Exception ex)
                     {
-                        Debug.WriteLine("恢复 PrintOptions.Ranges 失败：" + ex);
+                        restoreError = ex;
                     }
 
-                    if (wasSaved)
+                    if (wasSaved && restoreError == null)
                     {
                         try
                         {
@@ -677,7 +731,7 @@ namespace ExportSlidesWithDPIDoing.Services
                         }
                         catch (Exception ex)
                         {
-                            Debug.WriteLine("恢复演示文稿保存状态失败：" + ex);
+                            restoreError = ex;
                         }
                     }
                 }
@@ -685,6 +739,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 OutputFileService.ReleaseComObject(activeRange);
                 OutputFileService.ReleaseComObject(ranges);
                 OutputFileService.ReleaseComObject(printOptions);
+                if (restoreError != null) throw new PrintRestoreException(restoreError);
             }
         }
 

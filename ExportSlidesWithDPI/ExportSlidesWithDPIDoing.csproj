@@ -35,6 +35,7 @@
     <PublishUrl />
     <InstallUrl />
     <TargetCulture>zh-chs</TargetCulture>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationVersion>8.2.1.0</ApplicationVersion>
     <AutoIncrementApplicationRevision>false</AutoIncrementApplicationRevision>
     <UpdateEnabled>true</UpdateEnabled>
@@ -248,7 +249,6 @@
     <EmbeddedResource Include="Ribbon1.resx">
       <DependentUpon>Ribbon1.cs</DependentUpon>
     </EmbeddedResource>
-    <None Include="ExportSlidesWithDPIDoing_TemporaryKey.pfx" />
     <None Include="Properties\Settings.settings">
       <Generator>SettingsSingleFileGenerator</Generator>
       <LastGenOutput>Settings.Designer.cs</LastGenOutput>
@@ -282,10 +282,7 @@
     <SignManifests>true</SignManifests>
   </PropertyGroup>
   <PropertyGroup>
-    <ManifestKeyFile>ExportSlidesWithDPIDoing_TemporaryKey.pfx</ManifestKeyFile>
-  </PropertyGroup>
-  <PropertyGroup>
-    <ManifestCertificateThumbprint>807FB8BA4853AA58558D3A1EFB332B6AB4EE1D6E</ManifestCertificateThumbprint>
+    <ManifestCertificateThumbprint>981A1930DC4F24509A26765DDD73151A05E911CF</ManifestCertificateThumbprint>
   </PropertyGroup>
   <PropertyGroup>
     <StartupObject />
@@ -295,6 +292,10 @@
   <!-- Include additional build rules for an Office application add-in. -->
   <Import Project="$(VSToolsPath)\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets" Condition="'$(VSToolsPath)' != '' and Exists('$(VSToolsPath)\OfficeTools\Microsoft.VisualStudio.Tools.Office.targets')" />
   <!-- This section defines VSTO properties that describe the host-changeable project properties. -->
+  <!-- Release validation must never re-register a developer's PowerPoint add-in. -->
+  <PropertyGroup Condition="'$(SkipOfficeRegistration)' == 'true'">
+    <PrepareForRunDependsOn>CopyFilesToOutputDirectory;VisualStudioForApplicationsBuild</PrepareForRunDependsOn>
+  </PropertyGroup>
   <ProjectExtensions>
     <VisualStudio>
       <FlavorProperties GUID="{BAA0C2D2-18E2-41B9-852F-F413020CAA33}">

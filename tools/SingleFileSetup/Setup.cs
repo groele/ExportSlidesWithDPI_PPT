@@ -50,7 +50,7 @@ internal static class Setup
             MessageBox.Show(
                 "ExportSlidesWithDPI " + Version + " 已安装到当前用户。\r\n\r\n" +
                 "请打开 PowerPoint 或 WPS 演示，在功能区找到「幻灯片导出」。\r\n" +
-                "首次加载若提示不受信任，请信任发布者 ResearchFlow Lab。\r\n\r\n" +
+                "首次加载前，请对照 GitHub 发布页核验安装包和证书指纹。\r\n\r\n" +
                 installRoot,
                 "安装完成",
                 MessageBoxButtons.OK,
@@ -96,6 +96,20 @@ internal static class Setup
         using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Office\PowerPoint\Addins\" + AddInName))
         {
             WriteAddInValues(key, manifestUri);
+        }
+
+        // Disable only the known second registration of the legacy roaming install.
+        using (RegistryKey duplicate = Registry.CurrentUser.OpenSubKey(
+            @"Software\Microsoft\Office\PowerPoint\Addins\ExportSlidesWithDPI.ExportSlidesWithDPI", true))
+        {
+            if (duplicate != null)
+            {
+                string manifest = Convert.ToString(duplicate.GetValue("Manifest")).Replace('\\', '/');
+                string expected = "file:///" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    AddInName, AddInName, AddInName + ".vsto").Replace('\\', '/') + "|vstolocal";
+                if (string.Equals(manifest, expected, StringComparison.OrdinalIgnoreCase))
+                    duplicate.SetValue("LoadBehavior", 0, RegistryValueKind.DWord);
+            }
         }
 
         try

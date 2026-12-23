@@ -23,6 +23,12 @@ namespace ExportSlidesWithDPIDoing.Services
             return MinFontSizePt.Value * (columnWidthMm / Math.Max(0.1, WidthMm));
         }
 
+        public double? GetScaledLineWeightPt(double columnWidthMm)
+        {
+            if (!MinLineWeightPt.HasValue || WidthMm <= 0) return null;
+            return MinLineWeightPt.Value * columnWidthMm / WidthMm;
+        }
+
         public string GetIssueSummary()
         {
             if (ObjectCount == 0)
@@ -33,8 +39,8 @@ namespace ExportSlidesWithDPIDoing.Services
             if (singleColFont.HasValue && singleColFont.Value < 5.5)
                 issues.Add(string.Format("单栏等效字号 {0:0.0} pt (<5.5 pt)", singleColFont.Value));
 
-            if (MinLineWeightPt.HasValue && MinLineWeightPt.Value < 0.25f)
-                issues.Add(string.Format("最小线宽 {0:0.##} pt (<0.25 pt)", MinLineWeightPt.Value));
+            if (GetScaledLineWeightPt(89) < 0.25)
+                issues.Add(string.Format("单栏等效线宽 {0:0.###} pt (<0.25 pt)", GetScaledLineWeightPt(89)));
 
             return issues.Count == 0 ? "正常" : string.Join("；", issues.ToArray());
         }
@@ -48,7 +54,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 double? singleColFont = GetScaledFontSizePt(89.0);
                 if (singleColFont.HasValue && singleColFont.Value < 5.5)
                     return true;
-                if (MinLineWeightPt.HasValue && MinLineWeightPt.Value < 0.25f)
+                if (GetScaledLineWeightPt(89) < 0.25)
                     return true;
                 return false;
             }
@@ -337,10 +343,11 @@ namespace ExportSlidesWithDPIDoing.Services
                     for (int i = 0; i < targetShapes.Count; i++)
                     {
                         PowerPoint.Shape shape = targetShapes[i];
-                        minLeft = Math.Min(minLeft, shape.Left);
-                        minTop = Math.Min(minTop, shape.Top);
-                        maxRight = Math.Max(maxRight, shape.Left + shape.Width);
-                        maxBottom = Math.Max(maxBottom, shape.Top + shape.Height);
+                        var box = GetRotatedBounds(shape.Left, shape.Top, shape.Width, shape.Height, shape.Rotation);
+                        minLeft = Math.Min(minLeft, box.Left);
+                        minTop = Math.Min(minTop, box.Top);
+                        maxRight = Math.Max(maxRight, box.Right);
+                        maxBottom = Math.Max(maxBottom, box.Bottom);
                         ScanShapeTypographyAndLines(shape, ref minFont, ref minLine);
                     }
 
@@ -434,10 +441,11 @@ namespace ExportSlidesWithDPIDoing.Services
                         for (int i = 0; i < visibleShapes.Count; i++)
                         {
                             PowerPoint.Shape shape = visibleShapes[i];
-                            minLeft = Math.Min(minLeft, shape.Left);
-                            minTop = Math.Min(minTop, shape.Top);
-                            maxRight = Math.Max(maxRight, shape.Left + shape.Width);
-                            maxBottom = Math.Max(maxBottom, shape.Top + shape.Height);
+                            var box = GetRotatedBounds(shape.Left, shape.Top, shape.Width, shape.Height, shape.Rotation);
+                            minLeft = Math.Min(minLeft, box.Left);
+                            minTop = Math.Min(minTop, box.Top);
+                            maxRight = Math.Max(maxRight, box.Right);
+                            maxBottom = Math.Max(maxBottom, box.Bottom);
                             ScanShapeTypographyAndLines(shape, ref minFont, ref minLine);
                         }
 
@@ -622,13 +630,33 @@ namespace ExportSlidesWithDPIDoing.Services
                             string text = tr.Text;
                             if (!string.IsNullOrWhiteSpace(text))
                             {
-                                font = tr.Font;
-                                float sz = font.Size;
-                                if (sz > 0f && sz < 1000f)
+                                // PowerPoint can report only the first font for a mixed range.
+                                PowerPoint.TextRange runs = null;
+                                try
                                 {
-                                    if (!minFont.HasValue || sz < minFont.Value)
-                                        minFont = sz;
+                                    runs = tr.Runs(-1, -1);
+                                    int count = runs.Count;
+                                    for (int i = 1; i <= count; i++)
+                                    {
+                                        PowerPoint.TextRange run = null;
+                                        try
+                                        {
+                                            run = tr.Runs(i, 1);
+                                            if (string.IsNullOrWhiteSpace(run.Text)) continue;
+                                            font = run.Font;
+                                            float sz = font.Size;
+                                            if (sz > 0 && sz < 1000 && (!minFont.HasValue || sz < minFont.Value))
+                                                minFont = sz;
+                                        }
+                                        finally
+                                        {
+                                            OutputFileService.ReleaseComObject(font);
+                                            font = null;
+                                            OutputFileService.ReleaseComObject(run);
+                                        }
+                                    }
                                 }
+                                finally { OutputFileService.ReleaseComObject(runs); }
                             }
                         }
                     }
@@ -665,6 +693,14 @@ namespace ExportSlidesWithDPIDoing.Services
             }
         }
 
+        public static System.Drawing.RectangleF GetRotatedBounds(float x, float y, float w, float h, float degrees)
+        {
+            double angle = degrees * Math.PI / 180.0;
+            double c = Math.Abs(Math.Cos(angle)), d = Math.Abs(Math.Sin(angle));
+            float width = (float)(w * c + h * d), height = (float)(h * c + w * d);
+            return new System.Drawing.RectangleF(x + (w - width) / 2, y + (h - height) / 2, width, height);
+        }
+
         public void Dispose()
         {
             if (disposed)
@@ -684,12 +720,14 @@ namespace ExportSlidesWithDPIDoing.Services
                 slide = slides[slideIndex];
                 bool shapesRestored = RestoreHiddenShapes(slide, hiddenShapeIds);
                 bool masterRestored = !restoreMasterShapes || RestoreMasterShapes(slide, originalDisplayMasterShapes);
-                if (shapesRestored && masterRestored && wasPresentationSaved)
+                if (!shapesRestored || !masterRestored)
+                    throw new InvalidOperationException("图形或母版可见性未完全恢复。");
+                if (wasPresentationSaved)
                     presentation.Saved = Office.MsoTriState.msoTrue;
             }
             catch (Exception ex)
             {
-                Debug.WriteLine("恢复未选中图形可见性时发生错误：" + ex);
+                throw new InvalidOperationException("未能恢复全部图形，请先检查原稿可见性再保存。", ex);
             }
             finally
             {

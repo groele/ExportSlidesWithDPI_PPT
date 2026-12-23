@@ -461,7 +461,9 @@ namespace ExportSlidesWithDPIDoing.UI
                 rows.Add(new KeyValuePair<string, string>("裁剪与留白", cropText));
 
                 string bgText = preview.TransparentBackground ? "透明背景 (PNG)" : "白色/幻灯片背景";
-                string colorText = preview.Grayscale ? "8-bit 黑白灰度" : "彩色";
+                string colorText = preview.Grayscale
+                    ? (preview.Format == "JPG" || preview.Format == "JPEG" ? "灰度（RGB 编码）" : "8-bit 黑白灰度")
+                    : "彩色";
                 rows.Add(new KeyValuePair<string, string>("背景与色彩", bgText + "  ·  " + colorText));
 
                 BorderedCardPanel infoCard = BuildKeyValueCard(rows, padX, y, contentWidth, S(120, dpi), baseFont, boldBodyFont, dpi);

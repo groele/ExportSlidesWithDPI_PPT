@@ -100,6 +100,11 @@ namespace ExportSlidesWithDPIDoing.Services
             if (string.IsNullOrEmpty(stem))
                 stem = safeBase;
 
+            // Windows reserves these names even with an extension, e.g. CON.figure.png.
+            string device = stem.Split('.')[0].TrimEnd();
+            if (Regex.IsMatch(device, @"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])$",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                stem = "_" + stem;
             return stem + dotExt;
         }
 

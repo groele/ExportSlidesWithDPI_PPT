@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 
 namespace ExportSlidesWithDPIDoing.Services
 {
@@ -23,10 +22,8 @@ namespace ExportSlidesWithDPIDoing.Services
 
     public static class BoundingBoxDetector
     {
-        private const int WhiteTolerance = 10;
-
         /// <summary>
-        /// Scans an image in 32bpp ARGB using a single reusable row buffer and returns
+        /// Scans an image in 32bpp ARGB directly and returns
         /// the normalized [0, 1] bounding box of non-background content.
         /// </summary>
         public static NormalizedRect DetectNormalizedBounds(Image image, bool alphaOnlyBackground = false)
@@ -67,6 +64,11 @@ namespace ExportSlidesWithDPIDoing.Services
 
         public static Bitmap CropWhiteSpace(Image image, int marginPixels, int targetDpi, bool alphaOnlyBackground = false)
         {
+            return CropWhiteSpace(image, marginPixels, targetDpi, alphaOnlyBackground, null);
+        }
+
+        internal static Bitmap CropWhiteSpace(Image image, int marginPixels, int targetDpi, bool alphaOnlyBackground, Rectangle? knownBounds)
+        {
             int safeDpi = Math.Max(1, targetDpi);
             int safeMargin = Math.Max(0, marginPixels);
 
@@ -77,7 +79,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 Bitmap workingBitmap = reuseSource ? existingArgb : ToArgbBitmap(image);
                 try
                 {
-                    Rectangle bounds = DetectPixelBoundsFromArgb(workingBitmap, alphaOnlyBackground);
+                    Rectangle bounds = knownBounds ?? DetectPixelBoundsFromArgb(workingBitmap, alphaOnlyBackground);
                     if (bounds.IsEmpty)
                     {
                         var unchanged = new Bitmap(workingBitmap);
@@ -93,17 +95,7 @@ namespace ExportSlidesWithDPIDoing.Services
                     int newWidth = right - left + 1;
                     int newHeight = bottom - top + 1;
 
-                    var croppedBitmap = new Bitmap(newWidth, newHeight, PixelFormat.Format32bppArgb);
-                    using (var graphics = Graphics.FromImage(croppedBitmap))
-                    {
-                        graphics.CompositingMode = CompositingMode.SourceCopy;
-                        graphics.DrawImage(
-                            workingBitmap,
-                            new Rectangle(0, 0, newWidth, newHeight),
-                            new Rectangle(left, top, newWidth, newHeight),
-                            GraphicsUnit.Pixel);
-                    }
-
+                    var croppedBitmap = workingBitmap.Clone(new Rectangle(left, top, newWidth, newHeight), PixelFormat.Format32bppArgb);
                     croppedBitmap.SetResolution(safeDpi, safeDpi);
                     return croppedBitmap;
                 }
@@ -133,138 +125,64 @@ namespace ExportSlidesWithDPIDoing.Services
             return bitmap;
         }
 
-        private static Rectangle DetectPixelBoundsFromArgb(Bitmap bitmap, bool alphaOnlyBackground)
+        // LockBits supplies BGRA rows, including a signed stride for bottom-up buffers.
+        // Only fully transparent pixels or exact white can be discarded without losing pale lines.
+        private static unsafe int First(uint* row, int end, bool alphaOnly)
         {
-            int width = bitmap.Width;
-            int height = bitmap.Height;
-            int left = width;
-            int top = -1;
-            int right = -1;
-            int bottom = -1;
-
-            var rectangle = new Rectangle(0, 0, width, height);
-            BitmapData data = bitmap.LockBits(rectangle, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-            try
-            {
-                int stride = Math.Abs(data.Stride);
-                byte[] pixels = new byte[stride];
-
-                // 1. Scan top-down until first non-background row
-                for (int y = 0; y < height; y++)
-                {
-                    IntPtr rowPointer = new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride);
-                    Marshal.Copy(rowPointer, pixels, 0, stride);
-                    for (int x = 0; x < width; x++)
-                    {
-                        int offset = x * 4;
-                        if (!IsBackgroundPixel(pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3], alphaOnlyBackground))
-                        {
-                            top = y;
-                            left = x;
-                            right = x;
-                            for (int rx = width - 1; rx > x; rx--)
-                            {
-                                int ro = rx * 4;
-                                if (!IsBackgroundPixel(pixels[ro], pixels[ro + 1], pixels[ro + 2], pixels[ro + 3], alphaOnlyBackground))
-                                {
-                                    right = rx;
-                                    break;
-                                }
-                            }
-                            break;
-                        }
-                    }
-                    if (top >= 0)
-                        break;
-                }
-
-                if (top < 0)
-                    return Rectangle.Empty;
-
-                // 2. Scan bottom-up until first non-background row
-                bottom = top;
-                for (int y = height - 1; y > top; y--)
-                {
-                    IntPtr rowPointer = new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride);
-                    Marshal.Copy(rowPointer, pixels, 0, stride);
-                    bool found = false;
-                    for (int x = 0; x < width; x++)
-                    {
-                        int offset = x * 4;
-                        if (!IsBackgroundPixel(pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3], alphaOnlyBackground))
-                        {
-                            bottom = y;
-                            if (x < left) left = x;
-                            if (x > right) right = x;
-                            for (int rx = width - 1; rx > right; rx--)
-                            {
-                                int ro = rx * 4;
-                                if (!IsBackgroundPixel(pixels[ro], pixels[ro + 1], pixels[ro + 2], pixels[ro + 3], alphaOnlyBackground))
-                                {
-                                    right = rx;
-                                    break;
-                                }
-                            }
-                            found = true;
-                            break;
-                        }
-                    }
-                    if (found)
-                        break;
-                }
-
-                // 3. Scan interior rows inward for tighter left/right bounds
-                for (int y = top + 1; y < bottom; y++)
-                {
-                    if (left == 0 && right == width - 1)
-                        break;
-
-                    IntPtr rowPointer = new IntPtr(data.Scan0.ToInt64() + (long)y * data.Stride);
-                    Marshal.Copy(rowPointer, pixels, 0, stride);
-
-                    for (int x = 0; x < left; x++)
-                    {
-                        int offset = x * 4;
-                        if (!IsBackgroundPixel(pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3], alphaOnlyBackground))
-                        {
-                            left = x;
-                            break;
-                        }
-                    }
-
-                    for (int x = width - 1; x > right; x--)
-                    {
-                        int offset = x * 4;
-                        if (!IsBackgroundPixel(pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3], alphaOnlyBackground))
-                        {
-                            right = x;
-                            break;
-                        }
-                    }
-                }
-            }
-            finally
-            {
-                bitmap.UnlockBits(data);
-            }
-
-            if (right < left || bottom < top)
-                return Rectangle.Empty;
-
-            return Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
+            int x = 0;
+            if (alphaOnly)
+                while (x < end && (row[x] >> 24) == 0) x++;
+            else
+                while (x < end && (row[x] == uint.MaxValue || (row[x] >> 24) == 0 ||
+                                   (row[x] & 0xffffffu) == 0xffffffu)) x++;
+            return x;
         }
 
-        private static bool IsBackgroundPixel(byte blue, byte green, byte red, byte alpha, bool alphaOnlyBackground)
+        private static unsafe int Last(uint* row, int end, int limit, bool alphaOnly)
         {
-            if (alpha <= WhiteTolerance)
-                return true;
+            int x = end - 1;
+            if (alphaOnly)
+                while (x > limit && (row[x] >> 24) == 0) x--;
+            else
+                while (x > limit && (row[x] == uint.MaxValue || (row[x] >> 24) == 0 ||
+                                     (row[x] & 0xffffffu) == 0xffffffu)) x--;
+            return x;
+        }
 
-            if (alphaOnlyBackground)
-                return false;
-
-            return red >= 255 - WhiteTolerance &&
-                   green >= 255 - WhiteTolerance &&
-                   blue >= 255 - WhiteTolerance;
+        private static unsafe Rectangle DetectPixelBoundsFromArgb(Bitmap bitmap, bool alphaOnly)
+        {
+            int w = bitmap.Width, h = bitmap.Height;
+            var data = bitmap.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int top = 0, bottom = h - 1, left = w, right = -1;
+                for (; top < h; top++)
+                {
+                    uint* row = (uint*)((byte*)data.Scan0 + (long)top * data.Stride);
+                    left = First(row, w, alphaOnly);
+                    if (left == w) continue;
+                    right = Last(row, w, left, alphaOnly);
+                    break;
+                }
+                if (top == h) return Rectangle.Empty;
+                for (; bottom > top; bottom--)
+                {
+                    uint* row = (uint*)((byte*)data.Scan0 + (long)bottom * data.Stride);
+                    int first = First(row, w, alphaOnly);
+                    if (first == w) continue;
+                    left = Math.Min(left, first);
+                    right = Last(row, w, Math.Max(first, right), alphaOnly);
+                    break;
+                }
+                for (int y = top + 1; y < bottom && (left > 0 || right < w - 1); y++)
+                {
+                    uint* row = (uint*)((byte*)data.Scan0 + (long)y * data.Stride);
+                    left = First(row, left, alphaOnly);
+                    right = Last(row, w, right, alphaOnly);
+                }
+                return Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
+            }
+            finally { bitmap.UnlockBits(data); }
         }
     }
 }

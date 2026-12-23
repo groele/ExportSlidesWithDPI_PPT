@@ -10,14 +10,16 @@ $csproj = Join-Path $repoRoot "ExportSlidesWithDPI\ExportSlidesWithDPIDoing.cspr
 $testsCsproj = Join-Path $repoRoot "ExportSlidesWithDPI.Tests\ExportSlidesWithDPI.Tests.csproj"
 $relDir = Join-Path $repoRoot "ExportSlidesWithDPI\bin\Release"
 
-if ([string]::IsNullOrWhiteSpace($Version)) {
-    [xml]$projXml = Get-Content $csproj -Encoding UTF8
-    $appVer = ($projXml.Project.PropertyGroup | ForEach-Object { $_.ApplicationVersion } | Where-Object { $_ } | Select-Object -First 1)
-    if ($appVer -match "^(\d+\.\d+\.\d+)") {
-        $Version = $Matches[1]
-    } else {
-        throw "Unable to infer Version from $csproj. Pass -Version x.y.z explicitly."
-    }
+[xml]$projXml = Get-Content $csproj -Raw -Encoding UTF8
+$appVer = ($projXml.Project.PropertyGroup.ApplicationVersion | Where-Object { $_ } | Select-Object -First 1)
+if ($appVer -notmatch '^(\d+\.\d+\.\d+)\.0$') { throw 'Invalid application version.' }
+if (!$Version) { $Version = $Matches[1] }
+if ("$Version.0" -ne $appVer) { throw 'Release version does not match the project.' }
+$thumb = ($projXml.Project.PropertyGroup.ManifestCertificateThumbprint | Where-Object { $_ } | Select-Object -First 1)
+if (!$thumb -or !(Test-Path "Cert:\CurrentUser\My\$thumb")) { throw 'Release signing certificate not found.' }
+$setupSource = Join-Path $repoRoot "tools\SingleFileSetup\Setup.cs"
+if (!(Get-Content $setupSource -Raw -Encoding UTF8).Contains('const string Version = "' + $Version + '"')) {
+    throw 'Installer version does not match the project.'
 }
 
 Write-Host "=== Building ExportSlidesWithDPI v$Version ===" -ForegroundColor Cyan
@@ -40,30 +42,43 @@ if (-not $msbuild) {
 Write-Host "MSBuild : $msbuild"
 
 # 2. Build Debug & Release
-& $msbuild $csproj /t:Restore,Build /p:Configuration=Debug /v:minimal
+& $msbuild $csproj /t:Restore,Build /p:Configuration=Debug /p:SkipOfficeRegistration=true /v:minimal
 if ($LASTEXITCODE -ne 0) { throw "Debug build failed." }
-& $msbuild $csproj /t:Build /p:Configuration=Release /v:minimal
+& $msbuild $csproj /t:Build /p:Configuration=Release /p:SkipOfficeRegistration=true /v:minimal
 if ($LASTEXITCODE -ne 0) { throw "Release build failed." }
 
 # 3. Verify signed VSTO manifests
 $mage = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows" -Recurse -Filter "mage.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
 if (-not $mage) { throw "mage.exe not found in Windows SDK." }
 
+# The Office build target defaults to the computer vendor. Set the publisher
+# without losing VSTO compatibleFrameworks, then sign the deployment manifest again.
+$vsto = Join-Path $relDir "ExportSlidesWithDPI.vsto"
+[xml]$deployment = Get-Content $vsto -Raw -Encoding UTF8
+$deployment.assembly.description.publisher = 'ResearchFlow Lab'
+$deployment.Save($vsto)
+& $mage -Sign $vsto -CertHash $thumb -Algorithm sha256RSA
+if ($LASTEXITCODE -ne 0) { throw "Deployment signing failed." }
 & $mage -Verify (Join-Path $relDir "ExportSlidesWithDPI.dll.manifest")
 if ($LASTEXITCODE -ne 0) { throw "App manifest signature verification failed." }
 & $mage -Verify (Join-Path $relDir "ExportSlidesWithDPI.vsto")
 if ($LASTEXITCODE -ne 0) { throw "Deployment manifest signature verification failed." }
 
 # 4. Run unit test suite
-dotnet build $testsCsproj --no-dependencies -v minimal
+& $msbuild $testsCsproj /restore /p:Configuration=Release /p:BuildProjectReferences=false /p:SkipOfficeRegistration=true /v:minimal
 if ($LASTEXITCODE -ne 0) { throw "Tests build failed." }
-& (Join-Path $repoRoot "ExportSlidesWithDPI.Tests\bin\Debug\net472\ExportSlidesWithDPI.Tests.exe")
+$testedDll = Join-Path $repoRoot "ExportSlidesWithDPI.Tests\bin\Release\net472\ExportSlidesWithDPI.dll"
+if ((Get-FileHash $testedDll).Hash -ne (Get-FileHash (Join-Path $relDir "ExportSlidesWithDPI.dll")).Hash) {
+    throw "Tests do not reference the release assembly."
+}
+& (Join-Path $repoRoot "ExportSlidesWithDPI.Tests\bin\Release\net472\ExportSlidesWithDPI.Tests.exe")
 if ($LASTEXITCODE -ne 0) { throw "Unit tests failed." }
 
 # 5. Stage publish folder and build single-file setup.exe
 $publishRoot = Join-Path $repoRoot "publish"
 $dst = Join-Path $publishRoot ("ExportSlidesWithDPI_v" + $Version)
-if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
+$zipPath = $dst + "_Setup.zip"
+if ((Test-Path $dst) -or (Test-Path $zipPath)) { throw "Version already staged. Use a fresh workspace." }
 New-Item -ItemType Directory -Path $dst | Out-Null
 
 $payloadFiles = @(
@@ -82,32 +97,12 @@ if (Test-Path (Join-Path $relDir "de")) {
     Copy-Item (Join-Path $relDir "de") (Join-Path $dst "de") -Recurse -Force
 }
 
-$templateDir = Get-ChildItem $publishRoot -Directory -Filter "ExportSlidesWithDPI_v*" |
-    Where-Object { $_.FullName -ne $dst } |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1 -ExpandProperty FullName
-
-if ($templateDir) {
-    $prevVersion = $null
-    if ((Split-Path -Leaf $templateDir) -match "ExportSlidesWithDPI_v(\d+\.\d+\.\d+)") {
-        $prevVersion = $Matches[1]
-    }
-    foreach ($doc in @("Install-AddIn.ps1", "Uninstall-AddIn.ps1", "setup.cmd", "README.md", "安装说明.txt")) {
-        $srcDoc = Join-Path $templateDir $doc
-        if (Test-Path $srcDoc) {
-            $content = Get-Content $srcDoc -Raw -Encoding UTF8
-            if ($prevVersion) {
-                $content = $content -replace [regex]::Escape($prevVersion), $Version
-            }
-            $content = $content -replace "\.NET Framework \d+\.\d+\.\d+", ".NET Framework 4.7.2"
-            if ($doc -eq "安装说明.txt") {
-                $content = $content -replace "「导出」", "「立即导出」"
-                $content = $content -replace "「选择文件夹」", "「选择目录」"
-                $content = $content -replace "「另存为」", "「另存导出」"
-            }
-            Set-Content (Join-Path $dst $doc) -Value $content -Encoding UTF8 -NoNewline
-        }
-    }
+$templateDir = Join-Path $PSScriptRoot "installer"
+foreach ($doc in @("Install-AddIn.ps1", "Uninstall-AddIn.ps1", "setup.cmd", "README.md", "安装说明.txt")) {
+    $content = Get-Content (Join-Path $templateDir $doc) -Raw -Encoding UTF8
+    $content = $content.Replace('@VERSION@', $Version).Replace('@SIGNER@', $thumb)
+    $encoding = if ($doc -eq 'setup.cmd') { 'ASCII' } else { 'UTF8' }
+    Set-Content (Join-Path $dst $doc) -Value $content -Encoding $encoding -NoNewline
 }
 
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
@@ -124,8 +119,16 @@ foreach ($locDll in @("PdfSharp.Charting.resources.dll", "PdfSharp.resources.dll
 & $csc /nologo /target:winexe /optimize+ /out:"$dst\setup.exe" /r:System.Windows.Forms.dll @resArgs (Join-Path $repoRoot "tools\SingleFileSetup\Setup.cs")
 if ($LASTEXITCODE -ne 0) { throw "setup.exe compilation failed." }
 
-$zipPath = Join-Path $publishRoot ("ExportSlidesWithDPI_v" + $Version + "_Setup.zip")
-if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+$signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+    Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1 -ExpandProperty FullName
+if (!$signTool) { throw "SignTool not found." }
+& $signTool sign /fd SHA256 /sha1 $thumb "$dst\setup.exe"
+if ($LASTEXITCODE -ne 0) { throw "Installer signing failed." }
+$signature = Get-AuthenticodeSignature -FilePath "$dst\setup.exe"
+if ($signature.SignerCertificate.Thumbprint -ne $thumb -or $signature.Status -eq 'HashMismatch') {
+    throw "Unexpected installer signature."
+}
+
 Compress-Archive -Path "$dst\*" -DestinationPath $zipPath -Force
 
 Write-Host "=== Release v$Version ready ===" -ForegroundColor Green

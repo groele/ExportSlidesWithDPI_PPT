@@ -137,15 +137,16 @@ namespace ExportSlidesWithDPIDoing.Services
                     new XElement("PageNumberPadding", Math.Max(1, Math.Min(6, options.PageNumberPadding)).ToString(CultureInfo.InvariantCulture)),
                     new XElement("OverwritePolicy", ((int)options.OverwritePolicy).ToString(CultureInfo.InvariantCulture)));
 
-                string tempPath = filePath + ".tmp";
-                new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root).Save(tempPath);
-                if (File.Exists(filePath))
+                string tempPath = OutputFileService.CreateStagingPath(filePath);
+                try
                 {
-                    try { File.Replace(tempPath, filePath, null, true); return; }
-                    catch { }
-                    File.Delete(filePath);
+                    new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root).Save(tempPath);
+                    OutputFileService.CommitOutput(tempPath, filePath);
                 }
-                File.Move(tempPath, filePath);
+                finally
+                {
+                    OutputFileService.SafeDelete(tempPath);
+                }
             }
             catch (Exception ex)
             {

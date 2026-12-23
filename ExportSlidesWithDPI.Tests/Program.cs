@@ -73,9 +73,164 @@ namespace ExportSlidesWithDPI.Tests
             RunTest("BoundingBoxDetector_InwardScanMatchesScatteredPixels", TestInwardScanScatteredPixels);
             RunTest("SettingsService_VersionIndependentXmlRoundTrip", TestSettingsServiceXmlRoundTrip);
 
+            RunTest("Bounds_NegativeStride", TestBottomUpBitmap);
+            RunTest("Bounds_PaleLinesAndRandomReference", TestBoundsReference);
+            RunTest("Transparent_WholeSlideAndMargin", TestTransparentCanvas);
+            RunTest("Output_SkipLateCollision", () => TestLateCollision(FileOverwritePolicy.Skip));
+            RunTest("Output_AutoRenameLateCollision", () => TestLateCollision(FileOverwritePolicy.AutoRename));
+            RunTest("Output_OverwriteLateCollision", () => TestLateCollision(FileOverwritePolicy.Overwrite));
+            RunTest("Output_RenderFailureCleanup", TestFailedRender);
+            RunTest("Settings_LockedPreviousFile", TestLockedSettings);
+            RunTest("Pdf_RejectMissingPages", TestMissingPdfPages);
+            RunTest("Names_ReservedDevices", TestDeviceNames);
+            RunTest("Preflight_RotationAndColumnLineWidth", TestMetrics);
+
             Console.WriteLine();
             Console.WriteLine("Summary: {0} passed, {1} failed, {2} total.", _passed, _failed, _passed + _failed);
             return _failed == 0 ? 0 : 1;
+        }
+
+        private static void TestBottomUpBitmap()
+        {
+            const int stride = 36, height = 7;
+            var buffer = System.Runtime.InteropServices.Marshal.AllocHGlobal(stride * height);
+            try
+            {
+                using (var bitmap = new Bitmap(9, height, -stride, PixelFormat.Format32bppArgb, buffer + (height - 1) * stride))
+                {
+                    for (int y = 0; y < height; y++)
+                    for (int x = 0; x < 9; x++)
+                        bitmap.SetPixel(x, y, Color.White);
+                    bitmap.SetPixel(3, 1, Color.Black);
+                    bitmap.SetPixel(6, 4, Color.Black);
+                    AssertEqual(new Rectangle(3, 1, 4, 4), BoundingBoxDetector.DetectPixelBounds(bitmap), "signed stride");
+                }
+            }
+            finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(buffer); }
+        }
+
+        private static void TestBoundsReference()
+        {
+            var rng = new Random(20261223);
+            foreach (bool alpha in new[] { false, true })
+            for (int i = 0; i < 150; i++)
+            using (var b = new Bitmap(rng.Next(1, 60), rng.Next(1, 50)))
+            {
+                using (var g = Graphics.FromImage(b)) g.Clear(alpha ? Color.Transparent : Color.White);
+                for (int k = 0; k < i % 17; k++)
+                    b.SetPixel(rng.Next(b.Width), rng.Next(b.Height),
+                        new[] { Color.FromArgb(250, 250, 250), Color.White, Color.Transparent, Color.FromArgb(1, 20, 40, 60) }[k % 4]);
+                Rectangle expected = Rectangle.Empty;
+                for (int y = 0; y < b.Height; y++)
+                for (int x = 0; x < b.Width; x++)
+                {
+                    Color c = b.GetPixel(x, y);
+                    if (c.A == 0 || (!alpha && c.R == 255 && c.G == 255 && c.B == 255)) continue;
+                    var pixel = new Rectangle(x, y, 1, 1);
+                    expected = expected.IsEmpty ? pixel : Rectangle.Union(expected, pixel);
+                }
+                AssertEqual(expected, BoundingBoxDetector.DetectPixelBounds(b, alpha), "bounds " + i);
+            }
+        }
+
+        private static void TestTransparentCanvas()
+        {
+            using (var tight = new Bitmap(800, 400))
+            {
+                using (var g = Graphics.FromImage(tight)) g.Clear(Color.Black);
+                using (var full = ImageExportService.ComposeTransparentCanvas(tight, new RectangleF(288, 144, 144, 72), 720, 405, 3000, 1688))
+                using (var crop = BoundingBoxDetector.CropWhiteSpace(full, 30, 300, true))
+                {
+                    AssertEqual(new Size(3000, 1688), full.Size, "canvas");
+                    AssertEqual(new Rectangle(1200, 600, 600, 300), BoundingBoxDetector.DetectPixelBounds(full, true), "content");
+                    AssertEqual(new Size(660, 360), crop.Size, "margin");
+                    AssertEqual(0, (int)crop.GetPixel(0, 0).A, "alpha");
+                }
+            }
+        }
+
+        private static void InTempDir(Action<string> test)
+        {
+            string dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+            try { test(Path.Combine(dir, "result.png")); }
+            finally { Directory.Delete(dir, true); }
+        }
+
+        private static void TestLateCollision(FileOverwritePolicy policy)
+        {
+            InTempDir(path =>
+            {
+                var claims = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                bool skip;
+                string target = FileNameTemplateService.ResolveTargetPath(path, policy, claims, out skip);
+                string actual = OutputFileService.WriteWithPolicy(target, policy, claims, stage =>
+                {
+                    File.WriteAllText(path, "other");
+                    File.WriteAllText(stage, "ours");
+                });
+                AssertEqual(policy == FileOverwritePolicy.Overwrite ? "ours" : "other", File.ReadAllText(path), "late file");
+                if (policy == FileOverwritePolicy.Skip) AssertTrue(actual == null, "must skip");
+                else AssertEqual("ours", File.ReadAllText(actual), "actual file");
+                AssertEqual(policy == FileOverwritePolicy.AutoRename ? 2 : 1, Directory.GetFiles(Path.GetDirectoryName(path)).Length, "staging cleanup");
+            });
+        }
+
+        private static void TestFailedRender()
+        {
+            InTempDir(path =>
+            {
+                try
+                {
+                    OutputFileService.WriteWithPolicy(path, FileOverwritePolicy.Skip, null, stage =>
+                    {
+                        File.WriteAllText(stage, "partial");
+                        throw new IOException("fixture");
+                    });
+                    throw new Exception("Expected exception");
+                }
+                catch (IOException) { }
+                AssertEqual(0, Directory.GetFiles(Path.GetDirectoryName(path)).Length, "no partial files");
+            });
+        }
+
+        private static void TestLockedSettings()
+        {
+            InTempDir(path =>
+            {
+                File.WriteAllText(path, "previous");
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                    SettingsService.SaveToFile(new ExportOptions(), path);
+                AssertEqual("previous", File.ReadAllText(path), "previous settings");
+                AssertEqual(1, Directory.GetFiles(Path.GetDirectoryName(path)).Length, "temporary settings");
+            });
+        }
+
+        private static void TestMissingPdfPages()
+        {
+            InTempDir(path =>
+            {
+                using (var doc = new PdfDocument()) { doc.AddPage(); doc.Save(path); }
+                VectorPdfService.VerifyPdfPageCount(path, 1);
+                try { VectorPdfService.VerifyPdfPageCount(path, 2); }
+                catch (IOException e) { AssertTrue(e.Message.Contains("实际 1"), "actual count"); return; }
+                throw new Exception("incomplete PDF accepted");
+            });
+        }
+
+        private static void TestDeviceNames()
+        {
+            foreach (string name in new[] { "CON.figure", "com1", "LPT9", "nul" })
+                AssertEqual("_" + name + ".png", FileNameTemplateService.BuildFileName(
+                    new ExportOptions { FileNameTemplate = name, AppendTimestamp = false }, "Test", 1, 1, ".png", null), "reserved");
+        }
+
+        private static void TestMetrics()
+        {
+            var box = SlideSelectionScope.GetRotatedBounds(0, 0, 144, 72, 90);
+            AssertEqual(new RectangleF(36, -36, 72, 144), box, "90 degrees");
+            var metrics = new SlideFigureMetrics { ObjectCount = 1, WidthMm = 240, MinLineWeightPt = 0.5f };
+            AssertClose(0.1854, metrics.GetScaledLineWeightPt(89).Value, 0.0001, "scaled line");
+            AssertTrue(metrics.HasIssue && metrics.GetIssueSummary().Contains("线宽"), "warn on thin line");
         }
 
         private static void RunTest(string name, Action test)

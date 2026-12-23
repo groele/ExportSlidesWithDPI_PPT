@@ -25,3 +25,8 @@ Thumbs.db
 Desktop.ini
 *.part.*
 *.tmp
+
+# Signing material stays in the local certificate store.
+*.pfx
+*.pfx.*
+*.p12

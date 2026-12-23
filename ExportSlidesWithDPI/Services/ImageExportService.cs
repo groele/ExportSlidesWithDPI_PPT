@@ -133,18 +133,24 @@ namespace ExportSlidesWithDPIDoing.Services
                     bool transparentPng = options.TransparentBackground &&
                                           !options.Grayscale &&
                                           string.Equals(options.Format, "png", StringComparison.OrdinalIgnoreCase);
-                    ExportSlideRawPng(pres, slideNumber, slideWidthPt, slideHeightPt, outputWidth, outputHeight,
-                        transparentPng,
-                        tempFile.Path);
-
                     int safeDpi = Math.Max(1, options.Dpi);
-                    using (Image sourceImage = Image.FromFile(tempFile.Path))
-                    using (Bitmap outputBitmap = options.CropWhiteSpace
-                        ? BoundingBoxDetector.CropWhiteSpace(sourceImage, options.GetMarginPixels(safeDpi), safeDpi, transparentPng)
-                        : CloneWithDpi(sourceImage, safeDpi))
+                    using (Image sourceImage = ExportSlideRawPng(pres, slideNumber, slideWidthPt, slideHeightPt,
+                        outputWidth, outputHeight, transparentPng, tempFile.Path))
                     {
-                        outputBitmap.SetResolution(safeDpi, safeDpi);
-                        SaveBitmapWithDpi(outputBitmap, stagingPath, options.Format, safeDpi, options.Grayscale);
+                        // Avoid duplicating the full slide when no crop is needed.
+                        Bitmap source = sourceImage as Bitmap;
+                        if (!options.CropWhiteSpace && source != null)
+                        {
+                            source.SetResolution(safeDpi, safeDpi);
+                            SaveBitmapWithDpi(source, stagingPath, options.Format, safeDpi, options.Grayscale);
+                        }
+                        else
+                        {
+                            using (Bitmap output = options.CropWhiteSpace
+                                ? BoundingBoxDetector.CropWhiteSpace(sourceImage, options.GetMarginPixels(safeDpi), safeDpi, transparentPng)
+                                : CloneWithDpi(sourceImage, safeDpi))
+                                SaveBitmapWithDpi(output, stagingPath, options.Format, safeDpi, options.Grayscale);
+                        }
                     }
                 }
 
@@ -203,9 +209,8 @@ namespace ExportSlidesWithDPIDoing.Services
 
             using (var tempFile = new OutputFileService.TempFile("png"))
             {
-                ExportSlideRawPng(pres, slideNumber, slideWidthPt, slideHeightPt, previewRawW, previewRawH, transparentPng, tempFile.Path);
-
-                using (Image rawImage = Image.FromFile(tempFile.Path))
+                using (Image rawImage = ExportSlideRawPng(pres, slideNumber, slideWidthPt, slideHeightPt,
+                    previewRawW, previewRawH, transparentPng, tempFile.Path))
                 {
                     Rectangle rawPreviewBounds = BoundingBoxDetector.DetectPixelBounds(rawImage, transparentPng);
                     bool emfIgnoresMargin = string.Equals(options.Format, "emf", StringComparison.OrdinalIgnoreCase);
@@ -232,7 +237,7 @@ namespace ExportSlidesWithDPIDoing.Services
                         : 0;
 
                     Bitmap croppedOrFull = options.CropWhiteSpace
-                        ? BoundingBoxDetector.CropWhiteSpace(rawImage, previewMarginPx, previewDpi, transparentPng)
+                        ? BoundingBoxDetector.CropWhiteSpace(rawImage, previewMarginPx, previewDpi, transparentPng, rawPreviewBounds)
                         : CloneWithDpi(rawImage, previewDpi);
 
                     Rectangle contentRectInPreview = Rectangle.Empty;
@@ -285,7 +290,7 @@ namespace ExportSlidesWithDPIDoing.Services
             }
         }
 
-        private static void ExportSlideRawPng(
+        private static Image ExportSlideRawPng(
             PowerPoint.Presentation pres,
             int slideNumber,
             float slideWidthPt,
@@ -306,31 +311,23 @@ namespace ExportSlidesWithDPIDoing.Services
 
                 if (transparentPng)
                 {
-                    try
-                    {
-                        shapes = slide.Shapes;
-                        int[] visibleIndexes = VisibleShapeIndexes(shapes);
-                        if (visibleIndexes.Length > 0)
-                        {
-                            shapeRange = shapes.Range(visibleIndexes);
-                            shapeRange.Export(
-                                tempPngPath,
-                                PowerPoint.PpShapeFormat.ppShapeFormatPNG,
-                                outputWidth,
-                                outputHeight,
-                                PowerPoint.PpExportMode.ppRelativeToSlide);
-                            if (File.Exists(tempPngPath) && new FileInfo(tempPngPath).Length > 0)
-                                return;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.WriteLine("透明 PNG 按幻灯片坐标导出失败，改为整页导出：" + ex.Message);
-                        OutputFileService.SafeDelete(tempPngPath);
-                    }
+                    shapes = slide.Shapes;
+                    RectangleF box;
+                    int[] visibleIndexes = VisibleShapeIndexes(shapes, out box);
+                    if (visibleIndexes.Length == 0)
+                        return new Bitmap(outputWidth, outputHeight, PixelFormat.Format32bppArgb);
+                    shapeRange = shapes.Range(visibleIndexes);
+                    // ppRelativeToSlide takes points at 96 px/in and emits the tight shape image.
+                    shapeRange.Export(tempPngPath, PowerPoint.PpShapeFormat.ppShapeFormatPNG,
+                        Math.Max(1, (int)Math.Round(outputWidth * 0.75)),
+                        Math.Max(1, (int)Math.Round(outputHeight * 0.75)), PowerPoint.PpExportMode.ppRelativeToSlide);
+                    OutputFileService.VerifyOutputFile(tempPngPath);
+                    using (var tight = Image.FromFile(tempPngPath))
+                        return ComposeTransparentCanvas(tight, box, slideWidthPt, slideHeightPt, outputWidth, outputHeight);
                 }
 
                 slide.Export(tempPngPath, "PNG", outputWidth, outputHeight);
+                return Image.FromFile(tempPngPath);
             }
             finally
             {
@@ -341,8 +338,33 @@ namespace ExportSlidesWithDPIDoing.Services
             }
         }
 
-        private static int[] VisibleShapeIndexes(PowerPoint.Shapes shapes)
+        public static Bitmap ComposeTransparentCanvas(Image tight, RectangleF box, float slideW, float slideH, int width, int height)
         {
+            if (slideW <= 0 || slideH <= 0 || width <= 0 || height <= 0)
+                throw new ArgumentOutOfRangeException("width");
+            double sx = width / (double)slideW, sy = height / (double)slideH;
+            int w = box.Width > 0 ? Math.Max(1, checked((int)Math.Round(box.Width * sx))) : tight.Width;
+            int h = box.Height > 0 ? Math.Max(1, checked((int)Math.Round(box.Height * sy))) : tight.Height;
+            int x = checked((int)Math.Round(box.Left * sx)), y = checked((int)Math.Round(box.Top * sy));
+            var canvas = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            try
+            {
+                using (var g = Graphics.FromImage(canvas))
+                using (var attributes = new ImageAttributes())
+                {
+                    g.CompositingMode = CompositingMode.SourceCopy;
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    attributes.SetWrapMode(WrapMode.TileFlipXY);
+                    g.DrawImage(tight, new Rectangle(x, y, w, h), 0, 0, tight.Width, tight.Height, GraphicsUnit.Pixel, attributes);
+                }
+                return canvas;
+            }
+            catch { canvas.Dispose(); throw; }
+        }
+
+        private static int[] VisibleShapeIndexes(PowerPoint.Shapes shapes, out RectangleF box)
+        {
+            box = RectangleF.Empty;
             var indexes = new List<int>();
             if (shapes == null)
                 return indexes.ToArray();
@@ -355,11 +377,11 @@ namespace ExportSlidesWithDPIDoing.Services
                 {
                     shape = shapes[i];
                     if (shape.Visible != Office.MsoTriState.msoFalse)
+                    {
+                        var bounds = SlideSelectionScope.GetRotatedBounds(shape.Left, shape.Top, shape.Width, shape.Height, shape.Rotation);
+                        box = indexes.Count == 0 ? bounds : RectangleF.Union(box, bounds);
                         indexes.Add(i);
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine("读取图形可见性失败：" + ex.Message);
+                    }
                 }
                 finally
                 {

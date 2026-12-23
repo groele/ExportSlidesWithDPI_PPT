@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using ExportSlidesWithDPIDoing.Models;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -65,14 +67,80 @@ namespace ExportSlidesWithDPIDoing.Services
             if (string.IsNullOrEmpty(directory))
                 directory = Directory.GetCurrentDirectory();
             string extension = Path.GetExtension(outputPath);
-            string baseName = Path.GetFileNameWithoutExtension(outputPath);
-            return Path.Combine(directory, baseName + "." + Guid.NewGuid().ToString("N") + ".part" + extension);
+            return Path.Combine(directory, Guid.NewGuid().ToString("N") + ".part" + extension);
         }
 
         public static void VerifyOutputFile(string path)
         {
             if (!File.Exists(path) || new FileInfo(path).Length == 0)
                 throw new IOException("导出文件未创建或内容为空。");
+        }
+
+        internal static bool ShouldAbortBatch(Exception error)
+        {
+            // Never proceed to the next slide with an unrestored print range or a dead host.
+            if (error is VectorPdfService.PrintRestoreException || error is InvalidComObjectException) return true;
+            if (!(error is COMException)) return false;
+            switch (unchecked((uint)error.HResult))
+            {
+                case 0x80010108: // RPC_E_DISCONNECTED
+                case 0x80010007: // RPC_E_SERVER_DIED
+                case 0x80010012: // RPC_E_SERVER_DIED_DNE
+                case 0x800706BA: // RPC_S_SERVER_UNAVAILABLE
+                case 0x800706BE: // RPC_S_CALL_FAILED
+                    return true;
+                default: return false;
+            }
+        }
+
+        public static string WriteWithPolicy(string path, FileOverwritePolicy policy, ISet<string> claimed, Action<string> render)
+        {
+            // Writers already use staging internally. Keep their final rename private until
+            // the collision policy can be enforced, without copying the rendered bytes.
+            if (policy == FileOverwritePolicy.Overwrite)
+            {
+                render(path);
+                return path;
+            }
+            string stage = CreateStagingPath(path);
+            try
+            {
+                render(stage);
+                return CommitWithPolicy(stage, path, policy, claimed);
+            }
+            finally { SafeDelete(stage); }
+        }
+
+        // The file can appear after the naming dialog or while PowerPoint renders.
+        // Only an explicit overwrite is allowed to replace another writer's file.
+        public static string CommitWithPolicy(string stagingPath, string target,
+            FileOverwritePolicy policy, ISet<string> claimed)
+        {
+            VerifyOutputFile(stagingPath);
+            if (policy == FileOverwritePolicy.Overwrite)
+            {
+                CommitOutput(stagingPath, target);
+                return target;
+            }
+
+            string candidate = target;
+            for (int retry = 0; ; retry++)
+            {
+                try
+                {
+                    File.Move(stagingPath, candidate);
+                    return candidate;
+                }
+                catch (IOException) when (File.Exists(candidate))
+                {
+                    if (policy == FileOverwritePolicy.Skip)
+                        return null;
+                    if (policy != FileOverwritePolicy.AutoRename || retry >= 64)
+                        throw;
+                    bool skip;
+                    candidate = FileNameTemplateService.ResolveTargetPath(target, policy, claimed, out skip);
+                }
+            }
         }
 
         public static void CommitOutput(string stagingPath, string outputPath)

@@ -885,6 +885,8 @@ namespace ExportSlidesWithDPIDoing
                     ExecuteExportByFormat(pres, selectedPages, runOptions);
                 }
 
+                if (CountCommittedPages() == 0 && CountPages(ExportPageStatus.Failed) > 0)
+                    throw new InvalidOperationException(exportCompletionMessage ?? "所选页面均未写入。");
                 exportSucceeded = true;
             }
             catch (Exception ex)
@@ -1127,6 +1129,8 @@ namespace ExportSlidesWithDPIDoing
                         Detail = "同名文件已存在（按覆盖策略跳过）"
                     });
                 }
+                else if (string.IsNullOrEmpty(outPath))
+                    throw new InvalidOperationException("未确认第 " + slideNumber + " 页的 PDF 输出路径。");
                 else
                 {
                     report.Records.Add(new ExportPageRecord
@@ -1215,12 +1219,22 @@ namespace ExportSlidesWithDPIDoing
                             out bounds,
                             out needsExternalCrop);
 
-                        VectorTranscodeService.ConvertPdfToSvgBuiltIn(
-                            tempVectorPdf.Path,
-                            fullPath,
-                            bounds,
-                            runOptions.MarginPoints,
-                            needsExternalCrop);
+                        fullPath = OutputFileService.WriteWithPolicy(fullPath, runOptions.OverwritePolicy, claimedOutputPaths,
+                            target => VectorTranscodeService.ConvertPdfToSvgBuiltIn(
+                                tempVectorPdf.Path,
+                                target,
+                                bounds,
+                                runOptions.MarginPoints,
+                                needsExternalCrop));
+                    }
+                    if (fullPath == null)
+                    {
+                        report.Records.Add(new ExportPageRecord
+                        {
+                            SlideNumber = slideNumber, OutputPath = string.Empty, Format = runOptions.Format,
+                            Status = ExportPageStatus.Skipped, ModeDescription = "已跳过", Detail = "写入时出现同名文件"
+                        });
+                        continue;
                     }
                     lastExportedFile = fullPath;
                     report.Records.Add(new ExportPageRecord
@@ -1236,7 +1250,7 @@ namespace ExportSlidesWithDPIDoing
                 {
                     throw;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!OutputFileService.ShouldAbortBatch(ex))
                 {
                     failedSlides.Add(slideNumber);
                     if (firstError == null) firstError = ex.Message;
@@ -1303,7 +1317,17 @@ namespace ExportSlidesWithDPIDoing
                         continue;
                     }
 
-                    VectorTranscodeService.ExportSlideAsEmf(pres, slideNumber, runOptions, fullPath);
+                    fullPath = OutputFileService.WriteWithPolicy(fullPath, runOptions.OverwritePolicy, claimedOutputPaths,
+                        target => VectorTranscodeService.ExportSlideAsEmf(pres, slideNumber, runOptions, target));
+                    if (fullPath == null)
+                    {
+                        report.Records.Add(new ExportPageRecord
+                        {
+                            SlideNumber = slideNumber, OutputPath = string.Empty, Format = runOptions.Format,
+                            Status = ExportPageStatus.Skipped, ModeDescription = "已跳过", Detail = "写入时出现同名文件"
+                        });
+                        continue;
+                    }
                     lastExportedFile = fullPath;
                     report.Records.Add(new ExportPageRecord
                     {
@@ -1318,7 +1342,7 @@ namespace ExportSlidesWithDPIDoing
                 {
                     throw;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!OutputFileService.ShouldAbortBatch(ex))
                 {
                     failedSlides.Add(slideNumber);
                     if (firstError == null) firstError = ex.Message;
@@ -1420,22 +1444,32 @@ namespace ExportSlidesWithDPIDoing
                             out bounds,
                             out needsExternalCrop);
 
-                        VectorTranscodeService.TranscodePdfToEps(
-                            tempVectorPdf.Path,
-                            fullPath,
-                            runOptions.OutlineFonts,
-                            needsExternalCrop,
-                            runOptions.CustomTranscoderPath,
-                            bounds,
-                            runOptions.MarginPoints,
-                            pageWidthPt,
-                            pageHeightPt);
+                        fullPath = OutputFileService.WriteWithPolicy(fullPath, runOptions.OverwritePolicy, claimedOutputPaths,
+                            target => VectorTranscodeService.TranscodePdfToEps(
+                                tempVectorPdf.Path,
+                                target,
+                                runOptions.OutlineFonts,
+                                needsExternalCrop,
+                                runOptions.CustomTranscoderPath,
+                                bounds,
+                                runOptions.MarginPoints,
+                                pageWidthPt,
+                                pageHeightPt));
                     }
 
                     string epsTool = VectorTranscodeService.DiscoverEpsTranscoderPath(runOptions.CustomTranscoderPath);
                     bool popplerCrop = !string.IsNullOrEmpty(epsTool) &&
                         Path.GetFileName(epsTool).IndexOf("pdftocairo", StringComparison.OrdinalIgnoreCase) >= 0;
                     bool epsUncropped = needsExternalCrop && !popplerCrop;
+                    if (fullPath == null)
+                    {
+                        report.Records.Add(new ExportPageRecord
+                        {
+                            SlideNumber = slideNumber, OutputPath = string.Empty, Format = runOptions.Format,
+                            Status = ExportPageStatus.Skipped, ModeDescription = "已跳过", Detail = "写入时出现同名文件"
+                        });
+                        continue;
+                    }
                     lastExportedFile = fullPath;
                     report.Records.Add(new ExportPageRecord
                     {
@@ -1451,7 +1485,7 @@ namespace ExportSlidesWithDPIDoing
                 {
                     throw;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!OutputFileService.ShouldAbortBatch(ex))
                 {
                     failedSlides.Add(slideNumber);
                     if (firstError == null) firstError = ex.Message;
@@ -1518,7 +1552,17 @@ namespace ExportSlidesWithDPIDoing
                         continue;
                     }
 
-                    ImageExportService.ExportSlideAsImage(pres, slideNumber, runOptions, fullPath);
+                    fullPath = OutputFileService.WriteWithPolicy(fullPath, runOptions.OverwritePolicy, claimedOutputPaths,
+                        target => ImageExportService.ExportSlideAsImage(pres, slideNumber, runOptions, target));
+                    if (fullPath == null)
+                    {
+                        report.Records.Add(new ExportPageRecord
+                        {
+                            SlideNumber = slideNumber, OutputPath = string.Empty, Format = runOptions.Format,
+                            Status = ExportPageStatus.Skipped, ModeDescription = "已跳过", Detail = "写入时出现同名文件"
+                        });
+                        continue;
+                    }
                     lastExportedFile = fullPath;
                     report.Records.Add(new ExportPageRecord
                     {
@@ -1527,14 +1571,14 @@ namespace ExportSlidesWithDPIDoing
                         Format = runOptions.Format,
                         Status = ExportPageStatus.SuccessBitmap,
                         ModeDescription = string.Format(CultureInfo.InvariantCulture, "位图 {0} ({1} DPI)", runOptions.Format.ToUpperInvariant(), runOptions.Dpi),
-                        Detail = runOptions.Grayscale ? "8-bit 灰度" : (runOptions.TransparentBackground && runOptions.Format == "png" ? "透明背景" : string.Empty)
+                        Detail = runOptions.Grayscale ? (runOptions.Format == "jpg" || runOptions.Format == "jpeg" ? "灰度外观（RGB 编码）" : "8-bit 灰度") : (runOptions.TransparentBackground && runOptions.Format == "png" ? "透明背景" : string.Empty)
                     });
                 }
                 catch (ExportCancelledException)
                 {
                     throw;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!OutputFileService.ShouldAbortBatch(ex))
                 {
                     failedSlides.Add(slideNumber);
                     if (firstError == null) firstError = ex.Message;
@@ -1570,7 +1614,7 @@ namespace ExportSlidesWithDPIDoing
             string detail = string.IsNullOrEmpty(firstError) ? string.Empty : ("；原因：" + firstError);
             string failureMessage = string.Format(
                 CultureInfo.InvariantCulture,
-                "部分导出：写入 {0}/{1}，失败页 {2}{3}",
+                committed == 0 ? "未写入文件，失败页 {2}{3}" : "部分导出：写入 {0}/{1}，失败页 {2}{3}",
                 committed,
                 totalCount,
                 string.Join(", ", failedSlides),
@@ -1916,16 +1960,8 @@ namespace ExportSlidesWithDPIDoing
                     return;
                 }
 
-                if (!string.IsNullOrEmpty(lastExportedFile) && File.Exists(lastExportedFile))
-                {
-                    OutputFileService.OpenFolderAndSelectFile(lastExportedFile);
-                    SetStatusBar("已打开并选中：" + lastExportedFile);
-                }
-                else
-                {
-                    OutputFileService.OpenContainingFolder(options.OutputFolder);
-                    SetStatusBar("已打开：" + options.OutputFolder);
-                }
+                OutputFileService.OpenContainingFolder(options.OutputFolder);
+                SetStatusBar("已打开：" + options.OutputFolder);
             }
             catch (Exception ex)
             {
@@ -2240,7 +2276,7 @@ namespace ExportSlidesWithDPIDoing
                     : string.Format(CultureInfo.InvariantCulture, "已导出 {0} 页 → {1}", pageCount, folderText);
             }
 
-            if (progressForm != null && !progressForm.IsDisposed)
+            if (pageCount > 0 && progressForm != null && !progressForm.IsDisposed)
             {
                 try
                 {
