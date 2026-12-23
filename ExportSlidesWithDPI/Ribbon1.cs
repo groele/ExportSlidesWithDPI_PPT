@@ -17,7 +17,7 @@ using PowerPoint = Microsoft.Office.Interop.PowerPoint;
 /// <summary>
 /// Export slides or selected figures as vector PDF/SVG/EMF/EPS or high-DPI images.
 /// </summary>
-/// V 8.3.0 — A4 native range menu, page picker and multi-page preview
+/// V 8.3.1 — A4 native range menu, page picker and multi-page preview
 namespace ExportSlidesWithDPIDoing
 {
     public partial class Ribbon1
@@ -198,9 +198,7 @@ namespace ExportSlidesWithDPIDoing
                 }
                 comboBox1.Text = options.Dpi + " DPI";
 
-                const string outputBoxWidth = "WWWWWWWW";
-                comboBox2.SizeString = outputBoxWidth;
-                comboBox1.SizeString = outputBoxWidth;
+                // VSTO freezes SizeString before Ribbon.Load. Widths belong in InitializeComponent.
                 if (checkBoxGrayscale != null)
                 {
                     checkBoxGrayscale.Checked = options.Grayscale;
@@ -215,13 +213,11 @@ namespace ExportSlidesWithDPIDoing
                         cropItem.Label = cropLabel;
                         comboCrop.Items.Add(cropItem);
                     }
-                    comboCrop.SizeString = outputBoxWidth;
                     comboCrop.Text = FormatCropMode(options.CropWhiteSpace || options.ExportSelectionOnly);
                 }
 
                 if (editBox2 != null)
                 {
-                    editBox2.SizeString = "WWWW";
                     PopulateMarginPresets();
                     RefreshMarginDisplay(false);
                 }
@@ -236,9 +232,11 @@ namespace ExportSlidesWithDPIDoing
 
                 UpdateOutputFolderSuperTip();
                 UpdateFormatDependentControls(true);
+                Debug.WriteLine("ExportSlidesWithDPI Ribbon ready: " + typeof(Ribbon1).Assembly.GetName().Version);
             }
             catch (Exception ex)
             {
+                Debug.WriteLine("Ribbon initialization failed: " + ex);
                 MessageBox.Show(
                     text: string.Format("控件初始化失败：{0}", ex.Message),
                     caption: "错误",

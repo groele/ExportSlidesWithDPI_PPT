@@ -226,7 +226,7 @@
             this.comboBox2.Label = "格式";
             this.comboBox2.Name = "comboBox2";
             this.comboBox2.ShowImage = true;
-            this.comboBox2.SizeString = "WWWWWWW";
+            this.comboBox2.SizeString = "WWWWWWWW";
             this.comboBox2.SuperTip = "选择导出文件格式。PDF、SVG、EMF、EPS 为矢量格式；TIF、PNG、JPG、BMP 为位图格式。";
             this.comboBox2.Text = null;
             //
@@ -235,7 +235,7 @@
             this.comboBox1.Label = "精度";
             this.comboBox1.Name = "comboBox1";
             this.comboBox1.ShowImage = true;
-            this.comboBox1.SizeString = "WWWWWWW";
+            this.comboBox1.SizeString = "WWWWWWWW";
             this.comboBox1.SuperTip = "设置位图导出的分辨率（如 300 DPI、600 DPI）。选择矢量格式时无需设置分辨率。";
             this.comboBox1.Text = null;
             //
@@ -318,7 +318,7 @@
             this.comboCrop.Label = "裁剪";
             this.comboCrop.Name = "comboCrop";
             this.comboCrop.ShowImage = true;
-            this.comboCrop.SizeString = "WWWWWWW";
+            this.comboCrop.SizeString = "WWWWWWWW";
             this.comboCrop.SuperTip = "选择「自动裁白边」去除内容四周的多余空白（矢量格式仍保持原生真矢量），或选择「保留原白边」按整页画布尺寸导出。";
             this.comboCrop.Text = "自动裁白边";
             //
