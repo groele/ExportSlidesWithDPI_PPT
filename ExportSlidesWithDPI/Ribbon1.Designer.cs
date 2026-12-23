@@ -49,7 +49,7 @@
             this.buttonLocateExport = this.Factory.CreateRibbonButton();
             this.group2 = this.Factory.CreateRibbonGroup();
             this.boxOutput = this.Factory.CreateRibbonBox();
-            this.scopeMenu = this.Factory.CreateRibbonMenu();
+            this.scopeMenu = this.Factory.CreateRibbonDropDown();
             this.currentSlide = this.Factory.CreateRibbonButton();
             this.allSlides = this.Factory.CreateRibbonButton();
             this.chooseSlides = this.Factory.CreateRibbonButton();
@@ -189,11 +189,13 @@
             //
             // scopeMenu
             //
-            this.scopeMenu.Items.Add(this.currentSlide);
-            this.scopeMenu.Items.Add(this.allSlides);
-            this.scopeMenu.Items.Add(this.chooseSlides);
-            this.scopeMenu.Items.Add(this.selectedShapes);
-            this.scopeMenu.Label = "范围　当前页";
+            this.scopeMenu.Buttons.Add(this.currentSlide);
+            this.scopeMenu.Buttons.Add(this.allSlides);
+            this.scopeMenu.Buttons.Add(this.chooseSlides);
+            this.scopeMenu.Buttons.Add(this.selectedShapes);
+            this.scopeMenu.Label = "范围";
+            this.scopeMenu.ShowItemImage = false;
+            this.scopeMenu.SizeString = "WWWWWWWWWW";
             this.scopeMenu.Name = "scopeMenu";
             this.scopeMenu.ShowImage = true;
             //
@@ -226,7 +228,7 @@
             this.comboBox2.Label = "格式";
             this.comboBox2.Name = "comboBox2";
             this.comboBox2.ShowImage = true;
-            this.comboBox2.SizeString = "WWWWWWWW";
+            this.comboBox2.SizeString = "WWWWWWWWWW";
             this.comboBox2.SuperTip = "选择导出文件格式。PDF、SVG、EMF、EPS 为矢量格式；TIF、PNG、JPG、BMP 为位图格式。";
             this.comboBox2.Text = null;
             //
@@ -235,15 +237,17 @@
             this.comboBox1.Label = "精度";
             this.comboBox1.Name = "comboBox1";
             this.comboBox1.ShowImage = true;
-            this.comboBox1.SizeString = "WWWWWWWW";
+            this.comboBox1.SizeString = "WWWWWWWWWW";
             this.comboBox1.SuperTip = "设置位图导出的分辨率（如 300 DPI、600 DPI）。选择矢量格式时无需设置分辨率。";
             this.comboBox1.Text = null;
             //
             // formatMode
             //
             this.formatMode.Label = "方式";
+            this.formatMode.ShowImage = true;
+            this.formatMode.ShowItemImage = false;
             this.formatMode.Name = "formatMode";
-            this.formatMode.SizeString = "WWWWWWWW";
+            this.formatMode.SizeString = "WWWWWWWWWW";
             //
             // boxAssistChecks
             //
@@ -277,6 +281,7 @@
             this.imageMode.Label = "图像选项";
             this.imageMode.Name = "imageMode";
             this.imageMode.ShowLabel = false;
+            this.imageMode.ShowItemImage = false;
             this.imageMode.SizeString = "WWWWWW";
             //
             // formatNote
@@ -318,7 +323,7 @@
             this.comboCrop.Label = "裁剪";
             this.comboCrop.Name = "comboCrop";
             this.comboCrop.ShowImage = true;
-            this.comboCrop.SizeString = "WWWWWWWW";
+            this.comboCrop.SizeString = "WWWWWWWWWW";
             this.comboCrop.SuperTip = "选择「自动裁白边」去除内容四周的多余空白（矢量格式仍保持原生真矢量），或选择「保留原白边」按整页画布尺寸导出。";
             this.comboCrop.Text = "自动裁白边";
             //
@@ -333,7 +338,7 @@
             this.editBox2.Label = "留白";
             this.editBox2.Name = "editBox2";
             this.editBox2.ShowImage = true;
-            this.editBox2.SizeString = "WWWW";
+            this.editBox2.SizeString = "WWWWWW";
             this.editBox2.SuperTip = "直接输入留白数值（默认单位：像素，可在右侧单位菜单切换）。";
             this.editBox2.Text = "4";
             //
@@ -344,6 +349,7 @@
             this.menuMarginUnit.Items.Add(this.checkMarginUnitIn);
             this.menuMarginUnit.Items.Add(this.checkMarginUnitPt);
             this.menuMarginUnit.Label = "px";
+            this.menuMarginUnit.ShowImage = false;
             this.menuMarginUnit.Name = "menuMarginUnit";
             this.menuMarginUnit.SuperTip = "选择「留白」的默认显示与输入单位。";
             //
@@ -491,7 +497,7 @@
 
         #endregion
 
-        internal Microsoft.Office.Tools.Ribbon.RibbonMenu scopeMenu;
+        internal Microsoft.Office.Tools.Ribbon.RibbonDropDown scopeMenu;
         internal Microsoft.Office.Tools.Ribbon.RibbonButton currentSlide;
         internal Microsoft.Office.Tools.Ribbon.RibbonButton allSlides;
         internal Microsoft.Office.Tools.Ribbon.RibbonButton chooseSlides;

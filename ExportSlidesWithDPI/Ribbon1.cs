@@ -17,7 +17,7 @@ using PowerPoint = Microsoft.Office.Interop.PowerPoint;
 /// <summary>
 /// Export slides or selected figures as vector PDF/SVG/EMF/EPS or high-DPI images.
 /// </summary>
-/// V 8.3.1 — A4 native range menu, page picker and multi-page preview
+/// V 8.3.2 — A4 native range menu, page picker and multi-page preview
 namespace ExportSlidesWithDPIDoing
 {
     public partial class Ribbon1
@@ -128,7 +128,14 @@ namespace ExportSlidesWithDPIDoing
                 }
             }
 
-            RibbonMenu[] menus = { scopeMenu, presets, menuHelp };
+            foreach (var field in new[] { scopeMenu, formatMode })
+            {
+                var icon = field.Image;
+                field.Image = null;
+                if (icon != null) icon.Dispose();
+            }
+
+            RibbonMenu[] menus = { presets, menuHelp };
             foreach (RibbonMenu menu in menus)
             {
                 if (menu != null && menu.Image != null)
@@ -175,6 +182,7 @@ namespace ExportSlidesWithDPIDoing
                 comboBox2.Image = FluentIconRenderer.CreateFormatFieldIcon();
                 comboBox1.Image = FluentIconRenderer.CreateDpiFieldIcon();
                 scopeMenu.Image = FluentIconRenderer.CreateScopeFieldIcon();
+                formatMode.Image = FluentIconRenderer.CreateDpiFieldIcon();
                 if (comboCrop != null)
                     comboCrop.Image = FluentIconRenderer.CreateCropFieldIcon();
                 if (editBox2 != null)

@@ -13,7 +13,8 @@ namespace ExportSlidesWithDPIDoing.UI
         private readonly ExportOptions options;
         private readonly Func<int, int, ExportPreviewResult> render;
         private readonly Func<IList<int>, List<int>> adjust;
-        private readonly Panel canvas;
+        private readonly Panel canvas, line;
+        private readonly Label directory;
         private readonly Label pageTitle, counter, totals, range, fileLabel, file;
         private readonly Label[] keys = new Label[7], values = new Label[7];
         private readonly Button next, previous, export;
@@ -37,11 +38,11 @@ namespace ExportSlidesWithDPIDoing.UI
             counter.TextAlign = ContentAlignment.MiddleRight;
             pageTitle.BackColor = counter.BackColor = Tint;
             canvas = Add(new Panel { BackColor = Tint }, 16, 46, split - 32, h - 160, bottom | right);
-            previous = ActionButton("‹", 18, h - 101, 34, () => Navigate(index - 1));
-            next = ActionButton("›", 59, h - 101, 34, () => Navigate(index + 1));
+            previous = ActionButton("上一张", 18, h - 101, 64, () => Navigate(index - 1));
+            next = ActionButton("下一张", 90, h - 101, 64, () => Navigate(index + 1));
             next.AccessibleName = "下一张"; previous.AccessibleName = "上一张";
             previous.Anchor = next.Anchor = bottom;
-            var hint = Caption("可用 ← → 翻页", 106, h - 102, 128, 30);
+            var hint = Caption("← → 翻页", 164, h - 100, 100, 30);
             hint.BackColor = Tint; hint.Anchor = bottom;
             var modify = ActionButton("调整页码", split - 108, h - 99, 94, ChangePages, link:true);
             modify.Visible = !settings.ExportSelectionOnly;
@@ -59,11 +60,11 @@ namespace ExportSlidesWithDPIDoing.UI
                 values[i].ForeColor = Ink;
                 keys[i].Anchor = values[i].Anchor = right;
             }
-            var line = Add(new Panel { BackColor = Color.FromArgb(211, 222, 232) }, x, 277, 238, 1, right);
+            line = Add(new Panel { BackColor = Color.FromArgb(211, 222, 232) }, x, 277, 238, 1, right);
             line.TabStop = false;
             fileLabel = Caption("", x, 287, 238, 26);
             file = Caption("", x, 313, 238, 26, true);
-            var directory = Caption("目录    " + folder, x, 347, 238, 26);
+            directory = Caption("目录    " + folder, x, 347, 238, 26);
             directory.Anchor = fileLabel.Anchor = file.Anchor = right;
             tips.SetToolTip(directory, folder);
             export = ActionButton("立即导出", 0, 0, 100, () => DialogResult = DialogResult.OK, true);
@@ -137,6 +138,13 @@ namespace ExportSlidesWithDPIDoing.UI
                     case "SVG": add("字体", options.SvgOutline ? "文字转轮廓" : "本地字体"); break;
                     case "EMF": add("边界", p.CropWhiteSpace ? "按内容裁剪" : "整页画布"); break;
                 }
+                // Vector formats use fewer rows. Keep the file information next to
+                // the populated rows rather than leaving an empty block in between.
+                int rule = 88 + row * 27;
+                line.Top = U(rule);
+                fileLabel.Top = U(rule + 10);
+                file.Top = U(rule + 36);
+                directory.Top = U(rule + 70);
                 fileLabel.Text = p.Format == "PDF" && !options.PdfSplitPerSlide && pages.Count > 1 ? "合并文件名" : "第 " + n + " 页文件名";
                 file.Text = p.OutputFileName;
                 tips.SetToolTip(file, file.Text);

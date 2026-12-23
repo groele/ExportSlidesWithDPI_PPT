@@ -2,7 +2,7 @@
 
 # ExportSlidesWithDPI_PPT
 
-**面向论文图件与学术展示的 PowerPoint 真矢量 & 高 DPI 幻灯片导出插件（v8.3.1）**
+**面向论文图件与学术展示的 PowerPoint 真矢量 & 高 DPI 幻灯片导出插件（v8.3.2）**
 *PowerPoint VSTO add-in for true-vector cropped PDF/SVG/EMF/EPS, selection-only figure export, 8-bit grayscale & exact-DPI images, and physical dimension preflight.*
 
 ![Type](https://img.shields.io/badge/type-PowerPoint%20Add--in-blue?style=flat-square)
@@ -21,13 +21,17 @@ Part of **ResearchFlow Lab** — a local-first research productivity ecosystem f
 
 **ExportSlidesWithDPI_PPT** is a restrained, native-PowerPoint VSTO add-in engineered specifically for **academic paper figures**, sub-panel layouts, graphical abstracts, and conference slides.
 
-**ExportSlidesWithDPI_PPT（v8.3.1）** 采用克制、原生的 PowerPoint 4 组 Fluent 功能区与统一高分自绘图标体系，内置零外部依赖的 **PDF / SVG / EMF 真矢量导出引擎**（SVG 采用 `LocalFonts` 纯净本地字体映射，无缝兼容 Adobe Illustrator 与 Word）、无剪贴板污染的 **仅选中图形导出**、面向电镜/黑白线图的 **8-bit 黑白灰度无损压缩**、**导出预览**、**模板化文件命名与覆盖策略**、支持单页与全文批量跳转的 **物理尺寸与字号预检（尺寸检查）**、**逐页导出报告**，以及精确 DPI 文件头写入。点击「立即导出」时若未设目录，会自动使用文稿旁 `ExportedFigures`（少打扰，无需弹窗选夹）；「另存导出」仍可显式指定文件名与路径。
+**ExportSlidesWithDPI_PPT（v8.3.2）** 采用克制、原生的 PowerPoint 4 组 Fluent 功能区与统一高分自绘图标体系，内置零外部依赖的 **PDF / SVG / EMF 真矢量导出引擎**（SVG 采用 `LocalFonts` 纯净本地字体映射，无缝兼容 Adobe Illustrator 与 Word）、无剪贴板污染的 **仅选中图形导出**、面向电镜/黑白线图的 **8-bit 黑白灰度无损压缩**、**导出预览**、**模板化文件命名与覆盖策略**、支持单页与全文批量跳转的 **物理尺寸与字号预检（尺寸检查）**、**逐页导出报告**，以及精确 DPI 文件头写入。点击「立即导出」时若未设目录，会自动使用文稿旁 `ExportedFigures`（少打扰，无需弹窗选夹）；「另存导出」仍可显式指定文件名与路径。
 
 ---
 
+### v8.3.2 · A4.1 舒展版
+
+保留四组原生功能区。「范围」「格式」「精度」采用统一的字段宽度，范围下拉列表可重复打开「指定页码」。短文稿只提供有效页码示例，缩略图区域根据文稿页数调整初始高度。预览改用「上一张」「下一张」，文件信息紧接当前格式的参数。
+
 ### v8.3.1 · A4 选页与预览
 
-v8.3.0 标签保留用于追溯。正式安装请使用 v8.3.1。此版本在创建控件时设置宽度，修复了 PowerPoint 启动时可能出现的“控件初始化失败，组件为只读”。在 Visual Studio 中按 F5 后，可在调试输出中查找 `ExportSlidesWithDPI Ribbon ready: 8.3.1.0`。如出现两个同名选项卡，请核对已安装版与调试版是否同时启用。
+v8.3.0 标签保留用于追溯。正式安装请使用 v8.3.2。从 v8.3.1 起，插件在创建控件时设置宽度，修复了 PowerPoint 启动时可能出现的“控件初始化失败，组件为只读”。在 Visual Studio 中按 F5 后，可在调试输出中查找 `ExportSlidesWithDPI Ribbon ready: 8.3.2.0`。如出现两个同名选项卡，请核对已安装版与调试版是否同时启用。
 
 「范围」可选当前页、全部幻灯片、指定页码或仅选中图形。打开「指定页码」后，输入 <code>1,3-5</code> 会勾选第 1、3、4、5 页。支持全角数字和中文标点、Shift 连选、反选、已选筛选、跳页定位和逐项移除。填写不完整或越界时会保留高亮并暂停确认。隐藏页带标记，参与全选和反选。
 
@@ -42,7 +46,7 @@ v8.3.0 标签保留用于追溯。正式安装请使用 v8.3.1。此版本在创
 - **旧发布证书的私钥曾进入公开 Git 历史。** 请停止信任旧指纹 <code>807FB8BA4853AA58558D3A1EFB332B6AB4EE1D6E</code>。新版本用本机不可导出的自签名密钥签署，证书指纹为 <code>981A1930DC4F24509A26765DDD73151A05E911CF</code>。安装前请在 [Releases](https://github.com/groele/ExportSlidesWithDPI_PPT/releases) 核对下载文件 SHA-256。安装器不会导入信任根或撤销旧信任。
 - 本次通过隔离构建和自动测试。PowerPoint 与 WPS 的实际加载、隐藏页和复杂图形仍需宿主验证。开发者构建需在本机提供自己的代码签名证书，并将项目中的 ManifestCertificateThumbprint 改为其指纹，切勿提交私钥。
 
-## 02. Ribbon Layout (v8.3.1 · A4)
+## 02. Ribbon Layout (v8.3.2 · A4.1)
 
 | Ribbon Module | Controls & Workflow | 模块定位与说明 |
 |---|---|---|
@@ -53,7 +57,7 @@ v8.3.0 标签保留用于追溯。正式安装请使用 v8.3.1。此版本在创
 
 ---
 
-## 03. Key Capabilities (v8.3.1)
+## 03. Key Capabilities (v8.3.2)
 
 | Capability | What it does | 中文说明 |
 |---|---|---|

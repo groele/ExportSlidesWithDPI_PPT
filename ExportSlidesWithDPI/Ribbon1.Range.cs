@@ -132,7 +132,7 @@ namespace ExportSlidesWithDPIDoing
                     }
                     else if (options.PageRangeText == "0")
                     {
-                        if (total > 0) { summary = "当前页 · 第 " + GetCurrentActiveSlideIndex() + " 页"; count = 1; }
+                        if (total > 0) { summary = "当前第 " + GetCurrentActiveSlideIndex() + " 页"; count = 1; }
                     }
                     else
                     {
@@ -145,9 +145,13 @@ namespace ExportSlidesWithDPIDoing
                     }
                 }
                 catch (Exception ex) { detail = ex.Message; }
-                string label = "范围　" + summary;
-                string files = PageSelection.FileCount(options, count) + " 个文件";
-                if (scopeMenu.Label != label) scopeMenu.Label = label;
+                // Keep one display item and four commands. A command remains clickable
+                // when the user wants to edit an already active custom range.
+                if (scopeMenu.Items.Count == 0 || scopeMenu.Items[0].Label != summary)
+                    SetChoices(scopeMenu, 0, summary);
+                // Figure spaces reserve the same width as digits across page counts.
+                string files = "预计 " + PageSelection.FileCount(options, count)
+                    .ToString(CultureInfo.InvariantCulture).PadLeft(4, ' ') + " 个文件";
                 if (scopeMenu.SuperTip != detail) scopeMenu.SuperTip = detail;
                 if (fileCount.Label != files) fileCount.Label = files;
                 bool image = options.IsImageFormat;

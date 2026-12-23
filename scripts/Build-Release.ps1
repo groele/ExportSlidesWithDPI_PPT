@@ -22,6 +22,17 @@ if (!(Get-Content $setupSource -Raw -Encoding UTF8).Contains('const string Versi
     throw 'Installer version does not match the project.'
 }
 
+# Office freezes SizeString before Ribbon.Load. Compiling the code and testing
+# the export services alone will not catch this VSTO startup exception.
+$ribbonPath = Split-Path -Parent $csproj
+$runtimeWidths = Get-ChildItem -LiteralPath $ribbonPath -Filter 'Ribbon1*.cs' -File |
+    Where-Object { $_.Name -ne 'Ribbon1.Designer.cs' } |
+    Select-String -Pattern '^\s*(?:this\.)?\w+\.SizeString\s*=(?!=)'
+if ($runtimeWidths) {
+    $site = $runtimeWidths[0]
+    throw "Set SizeString in InitializeComponent before Ribbon.Load ($($site.Filename) line $($site.LineNumber))."
+}
+
 Write-Host "=== Building ExportSlidesWithDPI v$Version ===" -ForegroundColor Cyan
 
 # 1. Locate full Visual Studio MSBuild (with VSTO manifest signing targets)
