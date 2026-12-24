@@ -76,21 +76,31 @@ namespace ExportSlidesWithDPIDoing.Services
                 throw new IOException("导出文件未创建或内容为空。");
         }
 
-        internal static bool ShouldAbortBatch(Exception error)
+        // Inspect wrappers as well. A fatal error must not trigger a second render
+        // or a fallback that writes more data to the same full volume.
+        public static bool ShouldAbortBatch(Exception error)
         {
-            // Never proceed to the next slide with an unrestored print range or a dead host.
-            if (error is VectorPdfService.PrintRestoreException || error is InvalidComObjectException) return true;
-            if (!(error is COMException)) return false;
-            switch (unchecked((uint)error.HResult))
+            for (var cause = error; cause != null; cause = cause.InnerException)
             {
-                case 0x80010108: // RPC_E_DISCONNECTED
-                case 0x80010007: // RPC_E_SERVER_DIED
-                case 0x80010012: // RPC_E_SERVER_DIED_DNE
-                case 0x800706BA: // RPC_S_SERVER_UNAVAILABLE
-                case 0x800706BE: // RPC_S_CALL_FAILED
+                if (cause is VectorPdfService.PrintRestoreException || cause is InvalidComObjectException ||
+                    cause is ExportCancelledException || cause is OutOfMemoryException)
                     return true;
-                default: return false;
+
+                switch (unchecked((uint)cause.HResult))
+                {
+                    case 0x80010108: // RPC_E_DISCONNECTED
+                    case 0x80010007: // RPC_E_SERVER_DIED
+                    case 0x80010012: // RPC_E_SERVER_DIED_DNE
+                    case 0x800706BA: // RPC_S_SERVER_UNAVAILABLE
+                    case 0x800706BE: // RPC_S_CALL_FAILED
+                    case 0x8007000E: // E_OUTOFMEMORY
+                    case 0x80070070: // ERROR_DISK_FULL
+                    case 0x80070027: // ERROR_HANDLE_DISK_FULL
+                    case 0x80030070: // STG_E_MEDIUMFULL
+                        return true;
+                }
             }
+            return false;
         }
 
         public static string WriteWithPolicy(string path, FileOverwritePolicy policy, ISet<string> claimed, Action<string> render)

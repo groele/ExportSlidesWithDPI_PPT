@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using ExportSlidesWithDPIDoing;
 using ExportSlidesWithDPIDoing.Models;
 using ExportSlidesWithDPIDoing.Services;
@@ -94,10 +95,193 @@ namespace ExportSlidesWithDPI.Tests
             RunTest("A4_SettingsAndLegacyDefaults", TestA4Settings);
             RunTest("A4_EngineChoice", TestA4Engine);
             RunTest("A4_ReportCountsDistinctFiles", TestA4Report);
+            RunTest("Selection_MergeOverlapAndBounds", TestPageIntervals);
+            RunTest("Selection_RandomizedToggles", TestRandomToggles);
+            RunTest("Image_PaddedBgrAndAlpha", TestPixelKernels);
+            RunTest("Image_NegativeStride", TestBottomUp);
+            RunTest("Image_CroppedGrayscale", TestCroppedGrayscale);
+            RunTest("Preview_LargeAndPortrait", TestPreviewSize);
+            RunTest("Batch_AbortAndContinue", TestAbortPolicy);
 
             Console.WriteLine();
             Console.WriteLine("Summary: {0} passed, {1} failed, {2} total.", _passed, _failed, _passed + _failed);
             return _failed == 0 ? 0 : 1;
+        }
+
+        private static void TestPageIntervals()
+        {
+            var draft = new PageSelection(5000, new[] { 1 });
+            string input = string.Join(",", Enumerable.Repeat("1-5000", 100));
+            draft.Edit(input);
+            AssertEqual("1-5000", draft.Text, "union");
+            AssertTrue(draft.CanApply && draft.Feedback.Contains("重复"), "retain overlap notice");
+            AssertSequenceEqual(draft.Pages, PageRangeParser.Parse(input, 5000, null), "draft versus export");
+            draft.Edit("  1  -  3 ，  5  ");
+            AssertEqual("1-3,5", draft.Text, "spaces around separators");
+            draft.Edit("1" + new string(' ', 32000) + "2");
+            AssertTrue(!draft.CanApply && draft.Text == "1-3,5", "do not join separate numbers");
+            draft.Edit("3-4,1-2,5-7");
+            AssertTrue(!draft.Feedback.Contains("重复"), "adjacency is not duplication");
+            draft.Edit("1-2,4-7,5-6,2-4");
+            AssertEqual("1-7", draft.Text, "nested and bridging ranges");
+            List<string> omitted;
+            var parsed = PageRangeParser.Parse("6-4,1,0,7-12,99", 8, () => 2, out omitted);
+            AssertSequenceEqual(new[] { 1, 2, 4, 5, 6, 7, 8 }, parsed, "legacy descending, clamped and current");
+            AssertSequenceEqual(new[] { "7-12（超出部分）", "99" }, omitted, "omission order");
+            AssertSequenceEqual(new[] { int.MaxValue - 1, int.MaxValue },
+                PageRangeParser.Parse("2147483646-2147483647", int.MaxValue, null), "last integer");
+        }
+
+        private static void TestRandomToggles()
+        {
+            var rng = new Random(832);
+            var draft = new PageSelection(120, new int[0]);
+            var expected = new SortedSet<int>();
+            int previous = 0;
+            for (int i = 0; i < 1000; i++)
+            {
+                int n = rng.Next(1, 121);
+                bool extend = rng.Next(3) == 0;
+                if (extend && previous != 0)
+                    for (int k = Math.Min(n, previous); k <= Math.Max(n, previous); k++) expected.Add(k);
+                else if (!expected.Add(n)) expected.Remove(n);
+                draft.Toggle(n, extend);
+                AssertSequenceEqual(expected.ToArray(), draft.Pages, "toggle " + i);
+                previous = n;
+            }
+        }
+
+        private static void TestPixelKernels()
+        {
+            var random = new Random(832);
+            foreach (var format in new[] { PixelFormat.Format24bppRgb, PixelFormat.Format32bppArgb })
+            foreach (int w in new[] { 1, 2, 3, 4, 7, 13, 23, 101 })
+            using (var b = new Bitmap(w, 17, format))
+            {
+                using (var g = Graphics.FromImage(b)) g.Clear(Color.White);
+                AssertEqual(Rectangle.Empty, BoundingBoxDetector.DetectPixelBounds(b), "blank");
+                b.SetPixel(w - 1, 16, Color.FromArgb(255, 254, 255, 255));
+                AssertEqual(new Rectangle(w - 1, 16, 1, 1), BoundingBoxDetector.DetectPixelBounds(b), "pale last pixel");
+                for (int y = 3; y < 10; y++)
+                for (int x = w / 3; x < w; x++)
+                    b.SetPixel(x, y, Color.FromArgb(format == PixelFormat.Format24bppRgb ? 255 : random.Next(256),
+                        random.Next(256), random.Next(256), random.Next(256)));
+                if (format == PixelFormat.Format32bppArgb) b.SetPixel(0, 0, Color.FromArgb(0, 12, 34, 56));
+                CheckGrayPixels(b);
+                var bounds = BoundingBoxDetector.DetectPixelBounds(b);
+                AssertEqual(Rectangle.FromLTRB(w / 3, 3, w, 17), bounds, "foreground only");
+                // At width one the transparent corner covers the entire first row.
+                int firstOpaqueRow = format == PixelFormat.Format32bppArgb && w == 1 ? 1 : 0;
+                AssertEqual(Rectangle.FromLTRB(0, firstOpaqueRow, w, 17),
+                    BoundingBoxDetector.DetectPixelBounds(b, true), "opaque white retained");
+                using (var cropped = BoundingBoxDetector.CropWhiteSpace(b, 0, 300))
+                {
+                    AssertEqual(bounds.Size, cropped.Size, "tight crop");
+                    AssertClose(300, cropped.HorizontalResolution, 0.1, "crop DPI");
+                    for (int y = 0; y < cropped.Height; y++)
+                    for (int x = 0; x < cropped.Width; x++)
+                        AssertEqual(b.GetPixel(bounds.Left + x, bounds.Top + y).ToArgb(),
+                            cropped.GetPixel(x, y).ToArgb(), "exact crop pixel");
+                }
+            }
+        }
+
+        private static void TestCroppedGrayscale()
+        {
+            foreach (var format in new[] { PixelFormat.Format24bppRgb, PixelFormat.Format32bppArgb,
+                PixelFormat.Format32bppPArgb, PixelFormat.Format32bppRgb })
+            using (var b = new Bitmap(47, 19, format))
+            {
+                using (var g = Graphics.FromImage(b)) g.Clear(Color.White);
+                using (var blank = ImageExportService.CropTo8BppGrayscale(b, 3, 300))
+                    AssertEqual(b.Size, blank.Size, "blank page kept");
+                b.SetPixel(5, 3, Color.FromArgb(129, 4, 37, 225));
+                b.SetPixel(41, 13, Color.FromArgb(255, 254, 255, 255));
+                foreach (int margin in new[] { -1, 0, 1, 3, 4, int.MaxValue })
+                using (var cropped = BoundingBoxDetector.CropWhiteSpace(b, margin, 300))
+                using (var reference = ImageExportService.ConvertTo8BppGrayscale(cropped, 300))
+                using (var actual = ImageExportService.CropTo8BppGrayscale(b, margin, 300))
+                {
+                    AssertEqual(reference.Size, actual.Size, "gray region dimensions");
+                    AssertClose(300, actual.HorizontalResolution, 0.1, "gray region DPI");
+                    AssertEqual(PixelFormat.Format8bppIndexed, actual.PixelFormat, "indexed gray");
+                    if (margin == int.MaxValue) AssertEqual(b.Size, actual.Size, "margin saturates");
+                    for (int y = 0; y < actual.Height; y++)
+                    for (int x = 0; x < actual.Width; x++)
+                        AssertEqual(reference.GetPixel(x, y).ToArgb(), actual.GetPixel(x, y).ToArgb(), "gray region pixel");
+                }
+            }
+        }
+
+        private static void CheckGrayPixels(Bitmap b)
+        {
+            using (var gray = ImageExportService.ConvertTo8BppGrayscale(b, 600))
+            {
+                AssertEqual(PixelFormat.Format8bppIndexed, gray.PixelFormat, "indexed gray");
+                AssertClose(600, gray.HorizontalResolution, 0.1, "gray DPI");
+                for (int y = 0; y < b.Height; y++)
+                for (int x = 0; x < b.Width; x++)
+                {
+                    var c = b.GetPixel(x, y);
+                    int r = 255 - ((255 - c.R) * c.A + 127) / 255;
+                    int g = 255 - ((255 - c.G) * c.A + 127) / 255;
+                    int blue = 255 - ((255 - c.B) * c.A + 127) / 255;
+                    int luma = (77 * r + 150 * g + 29 * blue + 128) >> 8;
+                    AssertEqual(Color.FromArgb(luma, luma, luma).ToArgb(), gray.GetPixel(x, y).ToArgb(), "gray pixel");
+                }
+            }
+        }
+
+        private static void TestBottomUp()
+        {
+            const int stride = 16, height = 3;
+            var ptr = Marshal.AllocHGlobal(stride * height);
+            try
+            {
+                foreach (var format in new[] { PixelFormat.Format32bppArgb, PixelFormat.Format24bppRgb })
+                {
+                    byte[] bytes = Enumerable.Repeat((byte)255, stride * height).ToArray();
+                    bytes[0] = 0;
+                    Marshal.Copy(bytes, 0, ptr, bytes.Length);
+                    using (var b = new Bitmap(4, height, -stride, format, IntPtr.Add(ptr, stride * (height - 1))))
+                    {
+                        AssertEqual(new Rectangle(0, 2, 1, 1), BoundingBoxDetector.DetectPixelBounds(b), "bottom-up bounds");
+                        CheckGrayPixels(b);
+                        using (var gray = ImageExportService.CropTo8BppGrayscale(b, 0, 300))
+                        {
+                            AssertEqual(new Size(1, 1), gray.Size, "negative stride crop size");
+                            AssertEqual(226, (int)gray.GetPixel(0, 0).R, "negative stride crop pixel");
+                        }
+                    }
+                }
+            }
+            finally { Marshal.FreeHGlobal(ptr); }
+        }
+
+        private static void TestPreviewSize()
+        {
+            AssertEqual(new Size(2000, 1125), ImageExportService.CalculatePreviewSize(960, 540), "normal preview");
+            AssertEqual(new Size(3072, 3072), ImageExportService.CalculatePreviewSize(4032, 4032), "large poster");
+            AssertEqual(new Size(1536, 3072), ImageExportService.CalculatePreviewSize(2016, 4032), "portrait");
+            bool rejected = false;
+            try { ImageExportService.CalculatePreviewSize(0, 540); }
+            catch (ArgumentOutOfRangeException) { rejected = true; }
+            AssertTrue(rejected, "invalid canvas");
+            int width, height;
+            ImageExportService.CalculatePixelDimensions(960, 540, 600, out width, out height);
+            AssertEqual(8000, width, "export still full resolution");
+        }
+
+        private static void TestAbortPolicy()
+        {
+            foreach (uint hr in new uint[] { 0x80070070, 0x80070027, 0x80030070 })
+                AssertTrue(OutputFileService.ShouldAbortBatch(new IOException("drive full", unchecked((int)hr))), "disk full");
+            AssertTrue(OutputFileService.ShouldAbortBatch(new Exception("wrapped", new COMException("disconnected", unchecked((int)0x80010108)))), "dead host");
+            AssertTrue(OutputFileService.ShouldAbortBatch(new InvalidComObjectException()), "detached");
+            AssertTrue(OutputFileService.ShouldAbortBatch(new OutOfMemoryException()), "memory");
+            AssertTrue(OutputFileService.ShouldAbortBatch(new ExportCancelledException()), "cancel");
+            AssertTrue(!OutputFileService.ShouldAbortBatch(new IOException("one locked target", unchecked((int)0x80070020))), "file-local failure");
+            AssertTrue(!OutputFileService.ShouldAbortBatch(new InvalidDataException("one bad slide")), "page-local failure");
         }
 
         private static void TestA4PageSyntax()

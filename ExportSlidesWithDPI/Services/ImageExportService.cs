@@ -5,7 +5,6 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
-using System.Runtime.InteropServices;
 using ExportSlidesWithDPIDoing.Models;
 using Office = Microsoft.Office.Core;
 using PowerPoint = Microsoft.Office.Interop.PowerPoint;
@@ -140,16 +139,12 @@ namespace ExportSlidesWithDPIDoing.Services
                         // Avoid duplicating the full slide when no crop is needed.
                         Bitmap source = sourceImage as Bitmap;
                         if (!options.CropWhiteSpace && source != null)
-                        {
-                            source.SetResolution(safeDpi, safeDpi);
                             SaveBitmapWithDpi(source, stagingPath, options.Format, safeDpi, options.Grayscale, options.TiffLzw, options.JpegQuality);
-                        }
                         else
                         {
-                            using (Bitmap output = options.CropWhiteSpace
-                                ? BoundingBoxDetector.CropWhiteSpace(sourceImage, options.GetMarginPixels(safeDpi), safeDpi, transparentPng)
-                                : CloneWithDpi(sourceImage, safeDpi))
-                                SaveBitmapWithDpi(output, stagingPath, options.Format, safeDpi, options.Grayscale, options.TiffLzw, options.JpegQuality);
+                            using (Bitmap output = PrepareBitmap(sourceImage, options.CropWhiteSpace,
+                                options.GetMarginPixels(safeDpi), safeDpi, transparentPng, null, options.Grayscale))
+                                SaveBitmapWithDpi(output, stagingPath, options.Format, safeDpi, false, options.TiffLzw, options.JpegQuality);
                         }
                     }
                 }
@@ -161,6 +156,29 @@ namespace ExportSlidesWithDPIDoing.Services
             {
                 OutputFileService.SafeDelete(stagingPath);
             }
+        }
+
+        // Bound preview raster memory even for large vector posters. Output DPI is independent.
+        private const int PreviewDpi = 150;
+        private const int MaxPreviewEdge = 3072;
+
+        public static Size CalculatePreviewSize(float slideWidthPt, float slideHeightPt)
+        {
+            double effectiveDpi;
+            return CalculatePreviewSize(slideWidthPt, slideHeightPt, out effectiveDpi);
+        }
+
+        private static Size CalculatePreviewSize(float slideWidthPt, float slideHeightPt, out double effectiveDpi)
+        {
+            if (!(slideWidthPt > 0 && slideHeightPt > 0) ||
+                float.IsInfinity(slideWidthPt) || float.IsInfinity(slideHeightPt))
+                throw new ArgumentOutOfRangeException("slideWidthPt", "幻灯片尺寸无效。");
+
+            double pixelsPerPoint = Math.Min(PreviewDpi / 72.0,
+                MaxPreviewEdge / (double)Math.Max(slideWidthPt, slideHeightPt));
+            effectiveDpi = pixelsPerPoint * 72.0;
+            return new Size(Math.Max(1, (int)Math.Round(slideWidthPt * pixelsPerPoint)),
+                Math.Max(1, (int)Math.Round(slideHeightPt * pixelsPerPoint)));
         }
 
         public static ExportPreviewResult CaptureExportPreview(
@@ -177,7 +195,6 @@ namespace ExportSlidesWithDPIDoing.Services
             int targetDpi = options.IsImageFormat
                 ? Math.Max(1, options.Dpi)
                 : Math.Max(ExportOptions.DefaultDpi, options.Dpi);
-            const int previewDpi = 150;
 
             float slideWidthPt;
             float slideHeightPt;
@@ -197,11 +214,8 @@ namespace ExportSlidesWithDPIDoing.Services
             int fullTargetH;
             CalculatePixelDimensions(slideWidthPt, slideHeightPt, targetDpi, out fullTargetW, out fullTargetH);
 
-            int previewRawW;
-            int previewRawH;
-            CalculatePixelDimensions(slideWidthPt, slideHeightPt, previewDpi, out previewRawW, out previewRawH);
-            previewRawW = Math.Max(16, previewRawW);
-            previewRawH = Math.Max(16, previewRawH);
+            double previewDpi;
+            var previewSize = CalculatePreviewSize(slideWidthPt, slideHeightPt, out previewDpi);
 
             bool transparentPng = options.TransparentBackground &&
                                   !options.Grayscale &&
@@ -210,9 +224,11 @@ namespace ExportSlidesWithDPIDoing.Services
             using (var tempFile = new OutputFileService.TempFile("png"))
             {
                 using (Image rawImage = ExportSlideRawPng(pres, slideNumber, slideWidthPt, slideHeightPt,
-                    previewRawW, previewRawH, transparentPng, tempFile.Path))
+                    previewSize.Width, previewSize.Height, transparentPng, tempFile.Path))
                 {
-                    Rectangle rawPreviewBounds = BoundingBoxDetector.DetectPixelBounds(rawImage, transparentPng);
+                    Rectangle rawPreviewBounds = options.CropWhiteSpace
+                        ? BoundingBoxDetector.DetectPixelBounds(rawImage, transparentPng)
+                        : Rectangle.Empty;
                     bool emfIgnoresMargin = string.Equals(options.Format, "emf", StringComparison.OrdinalIgnoreCase);
                     int targetMarginPx = options.CropWhiteSpace && !emfIgnoresMargin
                         ? options.GetMarginPixels(targetDpi)
@@ -233,12 +249,8 @@ namespace ExportSlidesWithDPIDoing.Services
                     }
 
                     int previewMarginPx = options.CropWhiteSpace
-                        ? (int)Math.Round(targetMarginPx * ((double)previewDpi / targetDpi), MidpointRounding.AwayFromZero)
+                        ? (int)Math.Round(targetMarginPx * (previewDpi / targetDpi), MidpointRounding.AwayFromZero)
                         : 0;
-
-                    Bitmap croppedOrFull = options.CropWhiteSpace
-                        ? BoundingBoxDetector.CropWhiteSpace(rawImage, previewMarginPx, previewDpi, transparentPng, rawPreviewBounds)
-                        : CloneWithDpi(rawImage, previewDpi);
 
                     Rectangle contentRectInPreview = Rectangle.Empty;
                     if (options.CropWhiteSpace && !rawPreviewBounds.IsEmpty)
@@ -250,19 +262,6 @@ namespace ExportSlidesWithDPIDoing.Services
                             rawPreviewBounds.Top - cropTop,
                             rawPreviewBounds.Width,
                             rawPreviewBounds.Height);
-                    }
-
-                    if (options.Grayscale && options.IsImageFormat)
-                    {
-                        using (Bitmap gray8 = ConvertTo8BppGrayscale(croppedOrFull, previewDpi))
-                        {
-                            croppedOrFull.Dispose();
-                            croppedOrFull = new Bitmap(gray8.Width, gray8.Height, PixelFormat.Format32bppArgb);
-                            using (Graphics g = Graphics.FromImage(croppedOrFull))
-                            {
-                                g.DrawImage(gray8, 0, 0, gray8.Width, gray8.Height);
-                            }
-                        }
                     }
 
                     return new ExportPreviewResult
@@ -284,10 +283,21 @@ namespace ExportSlidesWithDPIDoing.Services
                         ExpectedWidthMm = expectedW * 25.4 / targetDpi,
                         ExpectedHeightMm = expectedH * 25.4 / targetDpi,
                         ContentRectInPreview = contentRectInPreview,
-                        PreviewBitmap = croppedOrFull
+                        PreviewBitmap = PrepareBitmap(rawImage, options.CropWhiteSpace, previewMarginPx,
+                            Math.Max(1, (int)Math.Round(previewDpi)), transparentPng, rawPreviewBounds,
+                            options.Grayscale && options.IsImageFormat)
                     };
                 }
             }
+        }
+
+        private static Bitmap PrepareBitmap(Image raw, bool crop, int margin, int dpi,
+            bool transparent, Rectangle? bounds, bool grayscale)
+        {
+            if (grayscale)
+                return crop ? CropTo8BppGrayscale(raw, margin, dpi, bounds) : ConvertTo8BppGrayscale(raw, dpi);
+            return crop ? BoundingBoxDetector.CropWhiteSpace(raw, margin, dpi, transparent, bounds)
+                        : CloneWithDpi(raw, dpi);
         }
 
         private static Image ExportSlideRawPng(
@@ -473,6 +483,25 @@ namespace ExportSlidesWithDPIDoing.Services
             }
         }
 
+        // Convert only the visible region. No intermediate ARGB crop is needed for native PNG pixels.
+        public static Bitmap CropTo8BppGrayscale(Image source, int marginPixels, int dpi)
+        {
+            return CropTo8BppGrayscale(source, marginPixels, dpi, null);
+        }
+
+        private static Bitmap CropTo8BppGrayscale(Image source, int marginPixels, int dpi, Rectangle? knownBounds)
+        {
+            if (source == null) throw new ArgumentNullException("source");
+            if (!BoundingBoxDetector.CanScanDirectly(source as Bitmap))
+            {
+                using (var cropped = BoundingBoxDetector.CropWhiteSpace(source, marginPixels, dpi, false, knownBounds))
+                    return ConvertTo8BppGrayscale(cropped, dpi);
+            }
+
+            Rectangle bounds = knownBounds ?? BoundingBoxDetector.DetectPixelBounds(source);
+            return ConvertTo8BppGrayscale(source, dpi, BoundingBoxDetector.CropRegion(source.Size, bounds, marginPixels));
+        }
+
         /// <summary>
         /// Converts a bitmap to true 8-bit indexed grayscale (ITU-R BT.601 luminance flattened over white),
         /// reducing SEM/line-art TIFF & PNG file sizes by ~75% while preserving exact DPI metadata.
@@ -482,11 +511,17 @@ namespace ExportSlidesWithDPIDoing.Services
             if (source == null)
                 throw new ArgumentNullException("source");
 
-            int width = source.Width;
-            int height = source.Height;
+            return ConvertTo8BppGrayscale(source, dpi, new Rectangle(Point.Empty, source.Size));
+        }
+
+        private static Bitmap ConvertTo8BppGrayscale(Image source, int dpi, Rectangle region)
+        {
+            int width = region.Width;
+            int height = region.Height;
             Bitmap sourceBitmap = source as Bitmap;
-            bool ownsArgb = sourceBitmap == null || sourceBitmap.PixelFormat != PixelFormat.Format32bppArgb;
-            Bitmap argb = ownsArgb ? new Bitmap(width, height, PixelFormat.Format32bppArgb) : sourceBitmap;
+            bool rgb24 = sourceBitmap != null && sourceBitmap.PixelFormat == PixelFormat.Format24bppRgb;
+            bool ownsArgb = !rgb24 && (sourceBitmap == null || sourceBitmap.PixelFormat != PixelFormat.Format32bppArgb);
+            Bitmap pixels = ownsArgb ? new Bitmap(width, height, PixelFormat.Format32bppArgb) : sourceBitmap;
             Bitmap gray = null;
             BitmapData srcData = null;
             BitmapData dstData = null;
@@ -494,7 +529,7 @@ namespace ExportSlidesWithDPIDoing.Services
             {
                 if (ownsArgb)
                 {
-                    using (var g = Graphics.FromImage(argb))
+                    using (var g = Graphics.FromImage(pixels))
                     {
                         g.Clear(Color.White);
                         g.DrawImage(source, 0, 0, width, height);
@@ -508,49 +543,14 @@ namespace ExportSlidesWithDPIDoing.Services
                 gray.Palette = palette;
                 gray.SetResolution(Math.Max(1, dpi), Math.Max(1, dpi));
 
-                var rect = new Rectangle(0, 0, width, height);
-                srcData = argb.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                dstData = gray.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format8bppIndexed);
+                srcData = pixels.LockBits(region, ImageLockMode.ReadOnly, pixels.PixelFormat);
+                dstData = gray.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format8bppIndexed);
 
-                int srcStride = Math.Abs(srcData.Stride);
-                int dstStride = Math.Abs(dstData.Stride);
-                byte[] srcRow = new byte[srcStride];
-                byte[] dstRow = new byte[dstStride];
-
-                for (int y = 0; y < height; y++)
-                {
-                    IntPtr srcPtr = new IntPtr(srcData.Scan0.ToInt64() + (long)y * srcData.Stride);
-                    IntPtr dstPtr = new IntPtr(dstData.Scan0.ToInt64() + (long)y * dstData.Stride);
-                    Marshal.Copy(srcPtr, srcRow, 0, srcStride);
-
-                    for (int x = 0; x < width; x++)
-                    {
-                        int o = x * 4;
-                        int alpha = srcRow[o + 3];
-                        int blue = srcRow[o];
-                        int green = srcRow[o + 1];
-                        int red = srcRow[o + 2];
-
-                        // Flatten transparency over white without making a second full-size
-                        // ARGB bitmap when the caller already supplied 32bpp ARGB pixels.
-                        if (alpha < 255)
-                        {
-                            int inverseAlpha = 255 - alpha;
-                            blue = (blue * alpha + 255 * inverseAlpha + 127) / 255;
-                            green = (green * alpha + 255 * inverseAlpha + 127) / 255;
-                            red = (red * alpha + 255 * inverseAlpha + 127) / 255;
-                        }
-
-                        // ITU-R BT.601 integer luminance.
-                        dstRow[x] = (byte)((77 * red + 150 * green + 29 * blue + 128) >> 8);
-                    }
-
-                    Marshal.Copy(dstRow, 0, dstPtr, dstStride);
-                }
+                WriteGrayscaleRows(srcData, dstData, width, height, rgb24);
 
                 gray.UnlockBits(dstData);
                 dstData = null;
-                argb.UnlockBits(srcData);
+                pixels.UnlockBits(srcData);
                 srcData = null;
 
                 Bitmap result = gray;
@@ -562,11 +562,41 @@ namespace ExportSlidesWithDPIDoing.Services
                 if (dstData != null)
                     gray.UnlockBits(dstData);
                 if (srcData != null)
-                    argb.UnlockBits(srcData);
+                    pixels.UnlockBits(srcData);
                 if (ownsArgb)
-                    argb.Dispose();
+                    pixels.Dispose();
                 if (gray != null)
                     gray.Dispose();
+            }
+        }
+
+        // LockBits may return a negative stride. Walk the visible pixels only, never row padding.
+        private static unsafe void WriteGrayscaleRows(BitmapData source, BitmapData target, int width, int height, bool rgb24)
+        {
+            for (int y = 0; y < height; y++)
+            {
+                byte* src = (byte*)source.Scan0 + (long)y * source.Stride;
+                byte* dst = (byte*)target.Scan0 + (long)y * target.Stride;
+                if (rgb24)
+                {
+                    for (int x = 0; x < width; x++, src += 3)
+                        dst[x] = (byte)((77 * src[2] + 150 * src[1] + 29 * src[0] + 128) >> 8);
+                    continue;
+                }
+
+                for (int x = 0; x < width; x++, src += 4)
+                {
+                    int alpha = src[3], red = src[2], green = src[1], blue = src[0];
+                    // Flatten each channel over white before rounding luminance, as in the original.
+                    if (alpha < 255)
+                    {
+                        int background = 255 * (255 - alpha) + 127;
+                        blue = (blue * alpha + background) / 255;
+                        green = (green * alpha + background) / 255;
+                        red = (red * alpha + background) / 255;
+                    }
+                    dst[x] = (byte)((77 * red + 150 * green + 29 * blue + 128) >> 8);
+                }
             }
         }
 
@@ -743,13 +773,17 @@ namespace ExportSlidesWithDPIDoing.Services
         private static Bitmap CloneWithDpi(Image source, int dpi)
         {
             var clone = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
-            using (var graphics = Graphics.FromImage(clone))
+            try
             {
-                graphics.CompositingMode = CompositingMode.SourceCopy;
-                graphics.DrawImage(source, 0, 0, source.Width, source.Height);
+                using (var graphics = Graphics.FromImage(clone))
+                {
+                    graphics.CompositingMode = CompositingMode.SourceCopy;
+                    graphics.DrawImage(source, 0, 0, source.Width, source.Height);
+                }
+                clone.SetResolution(dpi, dpi);
+                return clone;
             }
-            clone.SetResolution(dpi, dpi);
-            return clone;
+            catch { clone.Dispose(); throw; }
         }
 
         private static Bitmap FlattenTo24BppRgbIfNeeded(Bitmap bitmap, int dpi, out bool ownsFlattened)
@@ -762,14 +796,18 @@ namespace ExportSlidesWithDPIDoing.Services
             }
 
             var flattened = new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format24bppRgb);
-            using (var graphics = Graphics.FromImage(flattened))
+            try
             {
-                graphics.Clear(Color.White);
-                graphics.DrawImage(bitmap, 0, 0, bitmap.Width, bitmap.Height);
+                using (var graphics = Graphics.FromImage(flattened))
+                {
+                    graphics.Clear(Color.White);
+                    graphics.DrawImage(bitmap, 0, 0, bitmap.Width, bitmap.Height);
+                }
+                flattened.SetResolution(Math.Max(1, dpi), Math.Max(1, dpi));
+                ownsFlattened = true;
+                return flattened;
             }
-            flattened.SetResolution(Math.Max(1, dpi), Math.Max(1, dpi));
-            ownsFlattened = true;
-            return flattened;
+            catch { flattened.Dispose(); throw; }
         }
 
         private static void SaveTiff(Bitmap bitmap, string outputPath, int dpi, bool lzw)

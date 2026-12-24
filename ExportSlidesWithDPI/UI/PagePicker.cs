@@ -94,6 +94,7 @@ namespace ExportSlidesWithDPIDoing.UI
         private readonly bool chips;
         private readonly int maxColumns;
         private int focusPage;
+        private bool loadingStopped;
         private int U(int n) { return (int)Math.Round(n * factor); }
         private int Columns { get { return Math.Min(maxColumns, Math.Max(1, ClientSize.Width / U(chips ? 86 : 144))); } }
         private int CellWidth { get { return Math.Min(chips ? U(98) : U(238), ClientSize.Width / Columns); } }
@@ -131,19 +132,28 @@ namespace ExportSlidesWithDPIDoing.UI
             AutoScrollMinSize = new Size(0, ((pages.Length + Columns - 1) / Columns) * RowHeight);
             Request();
         }
-        private void Request() { Invalidate(); if (!chips && !IsDisposed) timer.Start(); }
+        private void Request() { Invalidate(); if (!chips && !IsDisposed && !loadingStopped) timer.Start(); }
         protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Request(); }
         private void LoadOne(object sender, EventArgs e)
         {
             timer.Stop();
-            if (!Visible || IsDisposed) return;
+            if (loadingStopped || !Visible || IsDisposed) return;
             for (int i = First; i < End; i++)
             {
                 int page = pages[i];
                 if (cache.ContainsKey(page)) continue;
                 Bitmap bmp = null;
                 try { bmp = load(page); }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine(ex);
+                    if (OutputFileService.ShouldAbortBatch(ex))
+                    {
+                        loadingStopped = true;
+                        Invalidate();
+                        return;
+                    }
+                }
                 if (IsDisposed) { if (bmp != null) bmp.Dispose(); return; }
                 cache[page] = bmp;
                 order.Enqueue(page);
@@ -223,7 +233,7 @@ namespace ExportSlidesWithDPIDoing.UI
                         int w = (int)(bmp.Width * ratio), h = (int)(bmp.Height * ratio);
                         g.DrawImage(bmp, rect.X + (rect.Width - w) / 2, rect.Y + (rect.Height - h) / 2, w, h);
                     }
-                    else TextRenderer.DrawText(g, ready ? "缩略图不可用" : "第 " + page + " 页", Font, rect, Color.SlateGray, flags);
+                    else TextRenderer.DrawText(g, ready || loadingStopped ? "缩略图不可用" : "第 " + page + " 页", Font, rect, Color.SlateGray, flags);
                     using (var pen = new Pen(picked ? accent : Color.FromArgb(195, 209, 223), picked ? U(2) : 1)) g.DrawRectangle(pen, rect);
                     if (picked)
                     {

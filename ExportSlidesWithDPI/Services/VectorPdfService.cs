@@ -159,7 +159,7 @@ namespace ExportSlidesWithDPIDoing.Services
                         options.MarginPoints);
                     VerifyPdfPageCount(outputPdfPath, 1);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!OutputFileService.ShouldAbortBatch(ex) && !(ex is PdfPageCountException))
                 {
                     Debug.WriteLine("PdfSharp 矢量框改写失败，保留原生未裁切矢量 PDF 交由转码器处理：" + ex);
                     OutputFileService.SafeDelete(outputPdfPath);
@@ -266,7 +266,7 @@ namespace ExportSlidesWithDPIDoing.Services
                     }
                     catch (Exception ex)
                     {
-                        if (ex is ExportCancelledException || ex is System.Runtime.InteropServices.COMException || ex is PdfPageCountException || ex is PrintRestoreException)
+                        if (OutputFileService.ShouldAbortBatch(ex) || ex is System.Runtime.InteropServices.COMException || ex is PdfPageCountException)
                             throw;
                         if (!options.CropWhiteSpace)
                             throw;
@@ -287,12 +287,7 @@ namespace ExportSlidesWithDPIDoing.Services
                     result.PageOutputPaths[slideNumber] = outputPath;
                     result.LastOutputPath = outputPath;
                 }
-                catch (Exception ex) when (OutputFileService.ShouldAbortBatch(ex)) { throw; }
-                catch (ExportCancelledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
+                catch (Exception ex) when (!OutputFileService.ShouldAbortBatch(ex))
                 {
                     result.FailedSlides.Add(slideNumber);
                     result.FailureMessages[slideNumber] = ex.Message;
@@ -366,7 +361,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 }
                 catch (Exception ex)
                 {
-                    if (ex is ExportCancelledException || ex is System.Runtime.InteropServices.COMException || ex is PdfPageCountException || ex is PrintRestoreException)
+                    if (OutputFileService.ShouldAbortBatch(ex) || ex is System.Runtime.InteropServices.COMException || ex is PdfPageCountException)
                         throw;
 
                     if (keepNativeVector)
@@ -471,7 +466,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 }
                 catch (Exception ex)
                 {
-                    if (ex is ExportCancelledException || OutputFileService.ShouldAbortBatch(ex))
+                    if (OutputFileService.ShouldAbortBatch(ex))
                         throw;
                     for (int s = range.Item1; s <= range.Item2; s++)
                     {
@@ -641,7 +636,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 {
                     wasSaved = pres.Saved == Office.MsoTriState.msoTrue;
                 }
-                catch
+                catch (Exception ex) when (!OutputFileService.ShouldAbortBatch(ex))
                 {
                     wasSaved = false;
                 }

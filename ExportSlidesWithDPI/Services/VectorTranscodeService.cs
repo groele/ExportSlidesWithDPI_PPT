@@ -176,7 +176,7 @@ namespace ExportSlidesWithDPIDoing.Services
                             exportedTight = File.Exists(stagingPath) && new FileInfo(stagingPath).Length > 0;
                         }
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!OutputFileService.ShouldAbortBatch(ex))
                     {
                         Debug.WriteLine("紧裁 EMF 导出失败，改为整页导出：" + ex.Message);
                         OutputFileService.SafeDelete(stagingPath);
@@ -446,7 +446,7 @@ namespace ExportSlidesWithDPIDoing.Services
                     if (shape.Visible != Office.MsoTriState.msoFalse)
                         indexes.Add(i);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!OutputFileService.ShouldAbortBatch(ex))
                 {
                     Debug.WriteLine("读取图形可见性失败：" + ex.Message);
                 }

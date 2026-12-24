@@ -5,6 +5,36 @@ using System.Text.RegularExpressions;
 
 namespace ExportSlidesWithDPIDoing.Services
 {
+    // Expand each page once, even when the input contains many overlapping ranges.
+    internal sealed class PageIntervals
+    {
+        private readonly List<Tuple<int, int>> ranges = new List<Tuple<int, int>>();
+        internal bool HasOverlap { get; private set; }
+
+        internal void Add(int first, int last)
+        {
+            ranges.Add(Tuple.Create(first, last));
+        }
+
+        internal List<int> Expand()
+        {
+            ranges.Sort((a, b) => a.Item1.CompareTo(b.Item1));
+            var result = new List<int>();
+            int previous = 0;
+            foreach (var range in ranges)
+            {
+                if (range.Item1 <= previous) HasOverlap = true;
+                if (range.Item2 <= previous) continue;
+                // Stop before incrementing int.MaxValue.
+                int start = Math.Max(range.Item1, previous + 1);
+                for (int n = start; n < range.Item2; n++) result.Add(n);
+                result.Add(range.Item2);
+                previous = range.Item2;
+            }
+            return result;
+        }
+    }
+
     public static class PageRangeParser
     {
         private static readonly Regex RangePattern = new Regex(@"^(\d+(-\d+)?)(,\s*\d+(-\d+)?)*$", RegexOptions.Compiled);
@@ -34,18 +64,13 @@ namespace ExportSlidesWithDPIDoing.Services
             out List<string> omittedTokens)
         {
             omittedTokens = new List<string>();
-            var pages = new HashSet<int>();
             if (maxPages <= 0 || string.IsNullOrWhiteSpace(input))
                 return new List<int>();
 
             string trimmed = input.Trim().ToLowerInvariant();
 
             if (trimmed == "all")
-            {
-                for (int i = 1; i <= maxPages; i++)
-                    pages.Add(i);
-                return pages.OrderBy(p => p).ToList();
-            }
+                return Enumerable.Range(1, maxPages).ToList();
 
             if (trimmed == "0")
             {
@@ -59,6 +84,7 @@ namespace ExportSlidesWithDPIDoing.Services
             if (!RangePattern.IsMatch(trimmed))
                 return new List<int>();
 
+            var pages = new PageIntervals();
             foreach (string part in trimmed.Split(','))
             {
                 string range = part.Trim();
@@ -98,8 +124,7 @@ namespace ExportSlidesWithDPIDoing.Services
                         continue;
                     }
 
-                    for (int i = clampedStart; i <= clampedEnd; i++)
-                        pages.Add(i);
+                    pages.Add(clampedStart, clampedEnd);
                     if (outside)
                         omittedTokens.Add(range + "（超出部分）");
                 }
@@ -116,13 +141,13 @@ namespace ExportSlidesWithDPIDoing.Services
                     {
                         int current = TryCurrentSlide(getCurrentSlideIndex, maxPages);
                         if (current >= 1)
-                            pages.Add(current);
+                            pages.Add(current, current);
                         else
                             omittedTokens.Add("0");
                     }
                     else if (page >= 1 && page <= maxPages)
                     {
-                        pages.Add(page);
+                        pages.Add(page, page);
                     }
                     else
                     {
@@ -131,7 +156,7 @@ namespace ExportSlidesWithDPIDoing.Services
                 }
             }
 
-            return pages.OrderBy(p => p).ToList();
+            return pages.Expand();
         }
 
         private static int TryCurrentSlide(Func<int> getCurrentSlideIndex, int maxPages)

@@ -49,18 +49,20 @@ namespace ExportSlidesWithDPIDoing.Services
             anchor = 0;
             string input = Regex.Replace((raw ?? "").Trim(), "[０-９]", m => ((char)(m.Value[0] - '０' + '0')).ToString());
             input = Regex.Replace(Regex.Replace(input, "[，、;；]", ","), "[–—－至~～]", "-");
-            input = Regex.Replace(input, @"\s*([,-])\s*", "$1");
+            // Only start a whitespace match at the beginning of a run. A long paste
+            // without a separator must not rescan every possible suffix on the UI thread.
+            input = Regex.Replace(input, @"(?<!\s)\s+(?=[,-])|(?<=[,-])\s+", "");
             if (input.Length == 0) { Clear(); return; }
             var tokens = input.Split(',');
-            var selected = new SortedSet<int>();
-            bool duplicate = false;
+            var selected = new PageIntervals();
             for (int i = 0; i < tokens.Length; i++)
             {
                 string token = tokens[i];
                 if (i == tokens.Length - 1 && (token == "" || Regex.IsMatch(token, @"^[0-9]+-$")))
                 {
                     Invalid(token == "" ? "请继续输入下一页。" : "请继续输入结束页。");
-                    if (selected.Count >= lastValid.Length) Pages = selected.ToArray();
+                    var prefix = selected.Expand();
+                    if (prefix.Count >= lastValid.Length) Pages = prefix.ToArray();
                     return;
                 }
                 var pair = token.Split('-');
@@ -77,10 +79,10 @@ namespace ExportSlidesWithDPIDoing.Services
                     return;
                 }
                 if (from > to) { Invalid("起始页不能大于结束页，请改成 " + to + "-" + from + "。"); return; }
-                for (int page = from; page <= to; page++) duplicate |= !selected.Add(page);
+                selected.Add(from, to);
             }
-            Set(selected);
-            if (duplicate) Feedback = "已合并重复页。" + Feedback;
+            Set(selected.Expand());
+            if (selected.HasOverlap) Feedback = "已合并重复页。" + Feedback;
         }
 
         private void Invalid(string message)
@@ -92,7 +94,12 @@ namespace ExportSlidesWithDPIDoing.Services
 
         private void Set(IEnumerable<int> pages)
         {
-            Pages = lastValid = pages.ToArray();
+            SetArray(pages.ToArray());
+        }
+
+        private void SetArray(int[] pages)
+        {
+            Pages = lastValid = pages;
             CanApply = Pages.Length > 0;
             Feedback = CanApply ? (Pages.Length <= 10 ? "将导出" + Describe(Pages) + "。" :
                 "已选 " + Pages.Length + " 页，按文稿顺序导出。") : "点击缩略图选页，或在上方填写页码。";
@@ -101,12 +108,21 @@ namespace ExportSlidesWithDPIDoing.Services
         public void Toggle(int page, bool shift)
         {
             if (page < 1 || page > total) return;
-            var set = new SortedSet<int>(Pages);
-            if (shift && anchor > 0)
-                for (int i = Math.Min(page, anchor); i <= Math.Max(page, anchor); i++) set.Add(i);
-            else if (!set.Add(page)) set.Remove(page);
+            // Replace one slice of the already sorted, unique selection.
+            bool extend = shift && anchor > 0;
+            int first = extend ? Math.Min(page, anchor) : page;
+            int last = extend ? Math.Max(page, anchor) : page;
+            int start = Array.BinarySearch(Pages, first);
+            int end = extend ? Array.BinarySearch(Pages, last) : start;
+            int length = !extend && start >= 0 ? 0 : last - first + 1;
+            start = start < 0 ? ~start : start;
+            end = end < 0 ? ~end : end + 1;
+            var updated = new int[start + length + (Pages.Length - end)];
+            Array.Copy(Pages, updated, start);
+            for (int i = 0; i < length; i++) updated[start + i] = first + i;
+            Array.Copy(Pages, end, updated, start + length, Pages.Length - end);
             anchor = page;
-            Set(set);
+            SetArray(updated);
         }
         public void Remove(int page) { anchor = 0; Set(Pages.Where(i => i != page)); }
         public void Restore() { anchor = 0; Set(original); }

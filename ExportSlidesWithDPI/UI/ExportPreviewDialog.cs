@@ -17,9 +17,10 @@ namespace ExportSlidesWithDPIDoing.UI
         private readonly Label directory;
         private readonly Label pageTitle, counter, totals, range, fileLabel, file;
         private readonly Label[] keys = new Label[7], values = new Label[7];
-        private readonly Button next, previous, export;
+        private readonly Button next, previous, export, modify;
         private readonly ToolTip tips = new ToolTip();
         private int index;
+        private bool renderStopped;
         private ExportPreviewResult current;
 
         public ExportPreviewDialog(List<int> selected, ExportOptions settings, string folder,
@@ -44,7 +45,7 @@ namespace ExportSlidesWithDPIDoing.UI
             previous.Anchor = next.Anchor = bottom;
             var hint = Caption("← → 翻页", 164, h - 100, 100, 30);
             hint.BackColor = Tint; hint.Anchor = bottom;
-            var modify = ActionButton("调整页码", split - 108, h - 99, 94, ChangePages, link:true);
+            modify = ActionButton("调整页码", split - 108, h - 99, 94, ChangePages, link:true);
             modify.Visible = !settings.ExportSelectionOnly;
             modify.BackColor = Tint;
             modify.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
@@ -75,8 +76,15 @@ namespace ExportSlidesWithDPIDoing.UI
             catch { Dispose(); throw; }
         }
 
+        private void StopRendering()
+        {
+            renderStopped = true;
+            previous.Enabled = next.Enabled = modify.Enabled = export.Enabled = false;
+        }
+
         private void ChangePages()
         {
+            if (renderStopped) return;
             try
             {
                 var changed = adjust(pages);
@@ -85,12 +93,16 @@ namespace ExportSlidesWithDPIDoing.UI
                 pages = changed;
                 Navigate(Math.Max(0, pages.IndexOf(prior)));
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "调整页码", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex)
+            {
+                if (OutputFileService.ShouldAbortBatch(ex)) StopRendering();
+                MessageBox.Show(this, ex.Message, "调整页码", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private void Navigate(int target)
         {
-            if (target < 0 || target >= pages.Count) return;
+            if (renderStopped || target < 0 || target >= pages.Count) return;
             index = target;
             previous.Enabled = index > 0; next.Enabled = index + 1 < pages.Count;
             export.Enabled = false;
@@ -155,7 +167,8 @@ namespace ExportSlidesWithDPIDoing.UI
                 if (options.ExportSelectionOnly) throw;
                 if (OutputFileService.ShouldAbortBatch(ex))
                 {
-                    previous.Enabled = next.Enabled = false;
+                    // Keyboard navigation and page adjustment also call Navigate directly.
+                    StopRendering();
                     MessageBox.Show(this, ex.Message, "导出预览", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
                 canvas.Controls.Add(new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
