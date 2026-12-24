@@ -1256,17 +1256,27 @@ namespace ExportSlidesWithDPI.Tests
             using (Bitmap b17 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateCropFieldIcon())
             using (Bitmap b18 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateMarginFieldIcon())
             using (Bitmap b19 = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreateReportIcon())
+            using (Bitmap presets = ExportSlidesWithDPIDoing.UI.FluentIconRenderer.CreatePresetIcon())
             {
                 AssertEqual(64, b1.Width, "ExportIcon width");
                 AssertEqual(64, b1.Height, "ExportIcon height");
-                AssertEqual(64, b2.Width, "SaveAsIcon width");
+                AssertEqual(new Size(64, 64), b2.Size, "Large save-as icon");
                 AssertEqual(64, b3.Width, "FolderIcon width");
                 AssertEqual(64, b4.Width, "InspectRulerIcon width");
                 AssertEqual(64, b8.Width, "HelpLargeIcon width");
                 AssertEqual(32, b5.Width, "OpenFolderIcon width");
                 AssertEqual(32, b6.Width, "GuideIcon width");
                 AssertEqual(32, b7.Width, "AboutIcon width");
-                AssertEqual(32, b9.Width, "PreviewIcon width");
+                AssertEqual(new Size(32, 32), b9.Size, "Small preview icon");
+                AssertEqual(new Size(64, 64), presets.Size, "Large presets icon");
+                foreach (Bitmap icon in new[] { b2, b9, b19, presets })
+                {
+                    Rectangle bounds = BoundingBoxDetector.DetectPixelBounds(icon, true);
+                    AssertTrue(bounds.Width > icon.Width / 2 && bounds.Height > icon.Height / 2,
+                        "Ribbon icon should fill the canvas");
+                    AssertTrue(bounds.Left > 0 && bounds.Top > 0 && bounds.Right < icon.Width && bounds.Bottom < icon.Height,
+                        "Ribbon icon should not touch the edge");
+                }
                 AssertEqual(32, b10.Width, "LocateIcon width");
                 AssertEqual(32, b11.Width, "NamingIcon width");
                 AssertEqual(32, b12.Width, "MarginUnitIcon width");

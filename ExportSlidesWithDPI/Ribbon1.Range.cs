@@ -149,9 +149,9 @@ namespace ExportSlidesWithDPIDoing
                 // when the user wants to edit an already active custom range.
                 if (scopeMenu.Items.Count == 0 || scopeMenu.Items[0].Label != summary)
                     SetChoices(scopeMenu, 0, summary);
-                // Figure spaces reserve the same width as digits across page counts.
+                // Keep the count together. The image options field reserves the column width.
                 string files = "预计 " + PageSelection.FileCount(options, count)
-                    .ToString(CultureInfo.InvariantCulture).PadLeft(4, ' ') + " 个文件";
+                    .ToString(CultureInfo.InvariantCulture) + " 个文件";
                 if (scopeMenu.SuperTip != detail) scopeMenu.SuperTip = detail;
                 if (fileCount.Label != files) fileCount.Label = files;
                 bool image = options.IsImageFormat;
@@ -235,10 +235,11 @@ namespace ExportSlidesWithDPIDoing
         private void RefreshMarginHint()
         {
             menuMarginUnit.Label = SettingsService.FormatMarginUnit(options.MarginUnit);
-            marginHint.Label = options.Format == "emf" ? "EMF 不追加留白" :
+            string hint = options.Format == "emf" ? "EMF 不追加留白" :
                 !options.CropWhiteSpace && !options.ExportSelectionOnly ? "保留画布，不加留白" :
-                options.MarginUnit == MarginUnit.Millimetre ? "每边约 " + options.MarginPixels + " px" :
-                "每边约 " + options.MarginMm.ToString("0.##", CultureInfo.InvariantCulture) + " mm";
+                options.MarginUnit == MarginUnit.Millimetre ? "每边　约 " + options.MarginPixels + " px" :
+                "每边　约 " + options.MarginMm.ToString("0.##", CultureInfo.InvariantCulture) + " mm";
+            if (marginHint.Label != hint) marginHint.Label = hint;
         }
 
         private static void ValidateCanvas(PowerPoint.Presentation pres, ExportOptions settings)

@@ -900,7 +900,7 @@ namespace ExportSlidesWithDPIDoing.UI
 
                 var aboutRows = new List<KeyValuePair<string, string>>
                 {
-                    new KeyValuePair<string, string>("当前版本", "v8.3.2"),
+                    new KeyValuePair<string, string>("当前版本", "v8.3.3"),
                     new KeyValuePair<string, string>("开发者", "Sekking (ResearchFlow Lab)"),
                     new KeyValuePair<string, string>("联系邮箱", "shikun.creative@gmail.com"),
                     new KeyValuePair<string, string>("支持格式", "PDF / SVG / EMF / EPS 真矢量 · TIF / PNG / JPG / BMP 高清位图")

@@ -75,7 +75,7 @@
             this.checkMarginUnitMm = this.Factory.CreateRibbonCheckBox();
             this.checkMarginUnitIn = this.Factory.CreateRibbonCheckBox();
             this.checkMarginUnitPt = this.Factory.CreateRibbonCheckBox();
-            this.marginHint = this.Factory.CreateRibbonLabel();
+            this.marginHint = this.Factory.CreateRibbonButton();
             this.groupLowFreq = this.Factory.CreateRibbonGroup();
             this.boxPrefs = this.Factory.CreateRibbonBox();
             this.buttonNamingRules = this.Factory.CreateRibbonButton();
@@ -88,6 +88,7 @@
             this.button4 = this.Factory.CreateRibbonButton();
             this.button3 = this.Factory.CreateRibbonButton();
             this.buttonViewExportReport = this.Factory.CreateRibbonButton();
+            this.separator1 = this.Factory.CreateRibbonSeparator();
             this.PicExport.SuspendLayout();
             this.group1.SuspendLayout();
             this.group2.SuspendLayout();
@@ -174,6 +175,7 @@
             // group2
             //
             this.group2.Items.Add(this.boxOutput);
+            this.group2.Items.Add(this.separator1);
             this.group2.Items.Add(this.boxAssistChecks);
             this.group2.Label = "范围与格式";
             this.group2.Name = "group2";
@@ -194,10 +196,10 @@
             this.scopeMenu.Buttons.Add(this.chooseSlides);
             this.scopeMenu.Buttons.Add(this.selectedShapes);
             this.scopeMenu.Label = "范围";
-            this.scopeMenu.ShowItemImage = false;
-            this.scopeMenu.SizeString = "WWWWWWWWWW";
             this.scopeMenu.Name = "scopeMenu";
             this.scopeMenu.ShowImage = true;
+            this.scopeMenu.ShowItemImage = false;
+            this.scopeMenu.SizeString = "WWWWWWWWWW";
             //
             // currentSlide
             //
@@ -244,9 +246,9 @@
             // formatMode
             //
             this.formatMode.Label = "方式";
+            this.formatMode.Name = "formatMode";
             this.formatMode.ShowImage = true;
             this.formatMode.ShowItemImage = false;
-            this.formatMode.Name = "formatMode";
             this.formatMode.SizeString = "WWWWWWWWWW";
             //
             // boxAssistChecks
@@ -262,7 +264,7 @@
             //
             // fileCount
             //
-            this.fileCount.Label = "1 个文件";
+            this.fileCount.Label = "预计 1 个文件";
             this.fileCount.Name = "fileCount";
             //
             // vectorNote
@@ -280,9 +282,9 @@
             //
             this.imageMode.Label = "图像选项";
             this.imageMode.Name = "imageMode";
-            this.imageMode.ShowLabel = false;
             this.imageMode.ShowItemImage = false;
-            this.imageMode.SizeString = "WWWWWW";
+            this.imageMode.ShowLabel = false;
+            this.imageMode.SizeString = "WWWWWW0";
             //
             // formatNote
             //
@@ -338,7 +340,7 @@
             this.editBox2.Label = "留白";
             this.editBox2.Name = "editBox2";
             this.editBox2.ShowImage = true;
-            this.editBox2.SizeString = "WWWWWW";
+            this.editBox2.SizeString = "WWWWWW0";
             this.editBox2.SuperTip = "直接输入留白数值（默认单位：像素，可在右侧单位菜单切换）。";
             this.editBox2.Text = "4";
             //
@@ -349,8 +351,8 @@
             this.menuMarginUnit.Items.Add(this.checkMarginUnitIn);
             this.menuMarginUnit.Items.Add(this.checkMarginUnitPt);
             this.menuMarginUnit.Label = "px";
-            this.menuMarginUnit.ShowImage = false;
             this.menuMarginUnit.Name = "menuMarginUnit";
+            this.menuMarginUnit.ShowImage = false;
             this.menuMarginUnit.SuperTip = "选择「留白」的默认显示与输入单位。";
             //
             // checkMarginUnitPx
@@ -377,11 +379,14 @@
             //
             this.marginHint.Label = "每边留白";
             this.marginHint.Name = "marginHint";
+            this.marginHint.ShowImage = true;
+            this.marginHint.ScreenTip = "检查尺寸";
+            this.marginHint.SuperTip = "显示每边留白的换算值。单击可检查导出尺寸。";
             //
             // groupLowFreq
             //
+            this.groupLowFreq.Items.Add(this.presets);
             this.groupLowFreq.Items.Add(this.boxPrefs);
-            this.groupLowFreq.Items.Add(this.buttonViewExportReport);
             this.groupLowFreq.Label = "偏好与帮助";
             this.groupLowFreq.Name = "groupLowFreq";
             //
@@ -389,7 +394,7 @@
             //
             this.boxPrefs.BoxStyle = Microsoft.Office.Tools.Ribbon.RibbonBoxStyle.Vertical;
             this.boxPrefs.Items.Add(this.buttonNamingRules);
-            this.boxPrefs.Items.Add(this.presets);
+            this.boxPrefs.Items.Add(this.buttonViewExportReport);
             this.boxPrefs.Items.Add(this.menuHelp);
             this.boxPrefs.Name = "boxPrefs";
             //
@@ -402,6 +407,7 @@
             //
             // presets
             //
+            this.presets.ControlSize = Microsoft.Office.Core.RibbonControlSize.RibbonControlSizeLarge;
             this.presets.Items.Add(this.paperPreset);
             this.presets.Items.Add(this.linePreset);
             this.presets.Items.Add(this.alphaPreset);
@@ -458,12 +464,15 @@
             //
             // buttonViewExportReport
             //
-            this.buttonViewExportReport.ControlSize = Microsoft.Office.Core.RibbonControlSize.RibbonControlSizeLarge;
             this.buttonViewExportReport.Enabled = false;
             this.buttonViewExportReport.Label = "导出报告";
             this.buttonViewExportReport.Name = "buttonViewExportReport";
             this.buttonViewExportReport.ShowImage = true;
             this.buttonViewExportReport.SuperTip = "查看最近一次导出的逐页状态报告。裁切失败的页面会标明已保留原生矢量。";
+            //
+            // separator1
+            //
+            this.separator1.Name = "separator1";
             //
             // Ribbon1
             //
@@ -508,7 +517,7 @@
         internal Microsoft.Office.Tools.Ribbon.RibbonLabel formatNote;
         internal Microsoft.Office.Tools.Ribbon.RibbonDropDown imageMode;
         internal Microsoft.Office.Tools.Ribbon.RibbonBox marginRow;
-        internal Microsoft.Office.Tools.Ribbon.RibbonLabel marginHint;
+        internal Microsoft.Office.Tools.Ribbon.RibbonButton marginHint;
         internal Microsoft.Office.Tools.Ribbon.RibbonMenu presets;
         internal Microsoft.Office.Tools.Ribbon.RibbonButton paperPreset;
         internal Microsoft.Office.Tools.Ribbon.RibbonButton linePreset;
@@ -547,6 +556,7 @@
         internal Microsoft.Office.Tools.Ribbon.RibbonButton button4;
         internal Microsoft.Office.Tools.Ribbon.RibbonButton button3;
         internal Microsoft.Office.Tools.Ribbon.RibbonSeparator separator3;
+        internal Microsoft.Office.Tools.Ribbon.RibbonSeparator separator1;
     }
 
     partial class ThisRibbonCollection

@@ -647,7 +647,7 @@ namespace ExportSlidesWithDPIDoing.UI
         }
 
         /// <summary>
-        /// 32x32: Clean eye/preview icon (replaces misleading printer preview icon).
+        /// 32x32: Small preview command with a blue iris and white catchlight.
         /// </summary>
         public static Bitmap CreatePreviewIcon()
         {
@@ -658,8 +658,8 @@ namespace ExportSlidesWithDPIDoing.UI
                 {
                     using (GraphicsPath eyePath = new GraphicsPath())
                     {
-                        eyePath.AddBezier(3.5f, 16.0f, 9.0f, 7.5f, 23.0f, 7.5f, 28.5f, 16.0f);
-                        eyePath.AddBezier(28.5f, 16.0f, 23.0f, 24.5f, 9.0f, 24.5f, 3.5f, 16.0f);
+                        eyePath.AddBezier(3, 16, 9.7f, 4.7f, 22.3f, 4.7f, 29, 16);
+                        eyePath.AddBezier(29, 16, 22.3f, 27.3f, 9.7f, 27.3f, 3, 16);
                         eyePath.CloseFigure();
 
                         using (SolidBrush fill = new SolidBrush(OfficeBlueSoftFill))
@@ -670,13 +670,12 @@ namespace ExportSlidesWithDPIDoing.UI
                         }
                     }
 
-                    using (SolidBrush iris = new SolidBrush(OfficeBlue))
+                    using (var iris = new SolidBrush(Color.FromArgb(53, 104, 165)))
+                    using (var pupil = new SolidBrush(Color.FromArgb(36, 75, 122)))
                     {
-                        g.FillEllipse(iris, 12.0f, 12.0f, 8.0f, 8.0f);
-                    }
-                    using (SolidBrush pupil = new SolidBrush(Color.White))
-                    {
-                        g.FillEllipse(pupil, 14.2f, 13.8f, 2.4f, 2.4f);
+                        g.FillEllipse(iris, 10.2f, 10.2f, 11.6f, 11.6f);
+                        g.FillEllipse(pupil, 13.35f, 13.35f, 5.3f, 5.3f);
+                        g.FillEllipse(Brushes.White, 16.25f, 12.75f, 3.1f, 3.1f);
                     }
                 }
                 return bmp;
@@ -755,26 +754,32 @@ namespace ExportSlidesWithDPIDoing.UI
             }
         }
 
-        /// <summary>
-        /// 32x32: Clean export report icon (document + emerald green status badge).
-        /// </summary>
+        /// <summary>64x64: Large presets menu with three slider controls.</summary>
         public static Bitmap CreatePresetIcon()
         {
-            var bmp = CreateCanvas(32);
-            using (var g = CreateHighQualityGraphics(bmp))
-            using (var pen = CreateRoundedPen(NeutralSlate, 1.8f))
+            var bmp = CreateCanvas(64);
+            try
             {
-                for (int i = 0; i < 3; i++)
+                using (var g = CreateHighQualityGraphics(bmp))
+                using (var pen = CreateRoundedPen(Color.FromArgb(75, 100, 126), 1.6f))
+                using (var accent = CreateRoundedPen(OfficeBlue, 1.6f))
+                using (var fill = new SolidBrush(OfficeBlueSoftFill))
                 {
-                    int y = 7 + i * 9, x = i == 1 ? 21 : 10;
-                    g.DrawLine(pen, 3, y, 29, y);
-                    g.FillEllipse(Brushes.White, x - 3, y - 3, 6, 6);
-                    g.DrawEllipse(pen, x - 3, y - 3, 6, 6);
+                    g.ScaleTransform(2f, 2f);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        int y = 8 + i * 8, x = i == 1 ? 22 : 11 + i;
+                        g.DrawLine(pen, 4, y, 28, y);
+                        g.FillEllipse(i == 1 ? fill : Brushes.White, x - 3, y - 3, 6, 6);
+                        g.DrawEllipse(i == 1 ? accent : pen, x - 3, y - 3, 6, 6);
+                    }
                 }
+                return bmp;
             }
-            return bmp;
+            catch { bmp.Dispose(); throw; }
         }
 
+        /// <summary>32x32: Export report with a green status badge.</summary>
         public static Bitmap CreateReportIcon()
         {
             Bitmap bmp = CreateCanvas(32);

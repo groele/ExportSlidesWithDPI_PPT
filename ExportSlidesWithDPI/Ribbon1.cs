@@ -17,7 +17,7 @@ using PowerPoint = Microsoft.Office.Interop.PowerPoint;
 /// <summary>
 /// Export slides or selected figures as vector PDF/SVG/EMF/EPS or high-DPI images.
 /// </summary>
-/// V 8.3.2 — A4 native range menu, page picker and multi-page preview
+/// V 8.3.3 — A4.2 native export ribbon and optimized image processing
 namespace ExportSlidesWithDPIDoing
 {
     public partial class Ribbon1
@@ -117,7 +117,7 @@ namespace ExportSlidesWithDPIDoing
                 catch { }
             }
 
-            RibbonButton[] buttons = { button2, button6, button5, buttonInspect, buttonOpenFolder, buttonGroupExportPreview, buttonLocateExport, buttonViewExportReport, buttonNamingRules, button4, button3 };
+            RibbonButton[] buttons = { button2, button6, button5, buttonInspect, marginHint, buttonOpenFolder, buttonGroupExportPreview, buttonLocateExport, buttonViewExportReport, buttonNamingRules, button4, button3 };
             foreach (RibbonButton button in buttons)
             {
                 if (button != null && button.Image != null)
@@ -172,6 +172,7 @@ namespace ExportSlidesWithDPIDoing
 
                 buttonOpenFolder.Image = FluentIconRenderer.CreateOpenFolderIcon();
                 buttonGroupExportPreview.Image = FluentIconRenderer.CreatePreviewIcon();
+                marginHint.Image = FluentIconRenderer.CreateMarginUnitIcon();
                 buttonLocateExport.Image = FluentIconRenderer.CreateLocateIcon();
                 buttonViewExportReport.Image = FluentIconRenderer.CreateReportIcon();
                 buttonNamingRules.Image = FluentIconRenderer.CreateNamingIcon();
@@ -296,6 +297,7 @@ namespace ExportSlidesWithDPIDoing
 
             if (this.buttonInspect != null)
                 this.buttonInspect.Click += ButtonInspect_Click;
+            this.marginHint.Click += ButtonInspect_Click;
             if (this.buttonOpenFolder != null)
                 this.buttonOpenFolder.Click += ButtonOpenFolder_Click;
             this.buttonLocateExport.Click += ButtonLocateExport_Click;
@@ -1640,6 +1642,7 @@ namespace ExportSlidesWithDPIDoing
             scopeMenu.Enabled = presets.Enabled = buttonNamingRules.Enabled = enabled;
             if (buttonInspect != null)
                 buttonInspect.Enabled = enabled;
+            marginHint.Enabled = enabled;
             if (buttonOpenFolder != null)
                 buttonOpenFolder.Enabled = enabled;
             if (buttonGroupExportPreview != null)
